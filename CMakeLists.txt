@@ -99,6 +99,10 @@ target_link_libraries(engine_runner PRIVATE tepegoz_engine)
 # Strict compile settings.
 # Warnings become errors so weak C code is caught before later AI modules depend on it.
 if (MSVC)
+    target_compile_definitions(tepegoz_engine PRIVATE _CRT_SECURE_NO_WARNINGS)
+    target_compile_definitions(engine_smoke PRIVATE _CRT_SECURE_NO_WARNINGS)
+    target_compile_definitions(transformer_runtime_runner PRIVATE _CRT_SECURE_NO_WARNINGS)
+    target_compile_definitions(dataset_close_failure PRIVATE _CRT_SECURE_NO_WARNINGS)
     target_compile_options(tepegoz_engine PRIVATE /W4 /WX)
     target_compile_options(engine_smoke PRIVATE /W4 /WX)
     target_compile_options(engine_runner PRIVATE /W4 /WX)

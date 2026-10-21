@@ -509,9 +509,11 @@ static ml_status checkpoint_read_file(const char* path,
     }
     if (checkpoint_should_fail(ML_TRANSFORMER_CHECKPOINT_FAULT_READ)) {
         if ((size_t)length > 0u) {
-            (void)fread(data, 1u, (size_t)length - 1u, file);
+            const size_t short_length = (size_t)length - 1u;
+            const size_t read_length = fread(data, 1u, short_length, file);
+            /* Compare with the full length so the injected short read fails. */
+            ok = read_length == (size_t)length && !ferror(file);
         }
-        ok = 0;
     } else {
         ok = fread(data, 1u, (size_t)length, file) == (size_t)length &&
              !ferror(file);
