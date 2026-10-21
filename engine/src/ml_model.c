@@ -739,7 +739,7 @@ ml_status ml_model_backward(const ml_model* model,
     ml_model_activations staged_act;
     ml_model_gradients staged_grad;
     mat_t staged_logits;
-    f32 staged_loss;
+    f32 staged_loss = 0.0f;
     ml_status status;
 
     if (!ml_model_is_valid(model) || act == NULL || context_bytes == NULL ||
