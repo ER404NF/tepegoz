@@ -1,0 +1,106 @@
+# TEPEGOZ C11 AI Engine
+
+TEPEGOZ is a C11-only console byte-level language model engine. Every
+piece -- tensor math, forward/backward passes, the training loop,
+checkpointing, and sampling -- is written from scratch, with no external
+ML libraries.
+
+## Current Stage
+
+The engine has complete, working train -> checkpoint -> infer pipelines for
+both the preserved MLP and a decoder-only causal transformer v1:
+
+- Byte-level dataset loading, train/validation split, and batch sampling
+- A from-scratch tensor math layer: matmul, bias, ReLU, softmax,
+  cross-entropy, embeddings, temperature scaling, top-k filtering, and
+  multinomial sampling -- forward and backward passes for all of it
+- A single-hidden-layer MLP model and a parallel pre-norm, single-head
+  transformer with learned byte/position embeddings and stacked residual blocks
+- A training loop with periodic validation-loss reporting and checkpointing
+- Autoregressive text generation from a saved checkpoint
+
+Verify this by running `engine_smoke`, which runs the full test suite and
+prints milestone completion gates MS1 through MS7 plus TR1 and TR3. See
+[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for design details and the
+reasoning behind specific choices (numeric layer scope, checkpoint format,
+short-prompt policy, and so on). See [`docs/ROADMAP.md`](docs/ROADMAP.md) for
+the preserved MLP baseline, the transformer milestone sequence, current status,
+and the acceptance gates for each next stage.
+
+## Try It
+
+```bash
+# Train a tiny model on a text file, checkpointing periodically
+engine_runner train --data corpus.txt --ctx 8 --d_embed 16 --h_dim 64 \
+    --steps 1000 --eval_every 100 --save_every 200 --ckpt model.bin
+
+# Generate text continuing a prompt from the trained checkpoint
+engine_runner infer --ckpt model.bin --prompt "once upon a time" \
+    --steps 200 --temp 0.8 --topk 20
+
+# Train and use the transformer path (TEZT checkpoint, distinct from MLP TEZ1)
+engine_runner train --arch transformer --data corpus.txt --n_layers 2 \
+    --d_model 16 --d_ff 64 --max_seq_len 8 --optimizer adam \
+    --steps 1000 --eval_every 100 --save_every 200 --ckpt model.tezt
+engine_runner infer --arch transformer --ckpt model.tezt --prompt "once" \
+    --steps 200 --temp 0.8 --topk 20
+```
+
+Run `engine_runner --help` for the full flag list.
+
+## Hard Constraints
+
+- C11 only
+- No C++
+- No Python runtime
+- No external ML libraries
+- No pretrained weights
+- Console application only
+
+## Build Requirements
+
+- CMake 3.20+
+- A C11 compiler
+- CLion or command-line CMake
+
+## CLion Build Steps
+
+1. Open the project folder in CLion.
+2. Reload CMake.
+3. Build `engine_smoke`.
+4. Build `engine_runner`.
+5. Run `engine_smoke`.
+6. Run `engine_runner`.
+
+## Debug Build
+
+```bash
+cmake -S . -B cmake-build-debug -DCMAKE_BUILD_TYPE=Debug
+cmake --build cmake-build-debug --target engine_smoke
+cmake --build cmake-build-debug --target engine_runner
+```
+
+## Checkpoint and test updates (2026-09-10)
+
+Training checkpoints now preserve model weights, optimizer state, both RNG
+positions and global progress. Repeating a train invocation with the same data,
+shape, seed, optimizer settings, batch size and eval/save cadence resumes exactly;
+`--steps` specifies additional steps. Inference reads the same checkpoint.
+Model-only legacy files are warm starts with an explicit warning, not exact resume.
+New v2 files have CRC-32 corruption detection and a 256 MiB size limit. Their
+representation remains platform-native; CRC is not an authenticity mechanism.
+
+Inference output escapes control/non-ASCII bytes as `\xHH` and literal backslashes
+as `\\`; use the C generation API to obtain raw bytes. Binary prompts are
+supported by `ml_generate_bytes`. Inference context comes from the checkpoint,
+so `--ctx` and other training-only flags are rejected.
+
+After building all targets, run `ctest --test-dir cmake-build-debug --output-on-failure`.
+The registered tests include `engine_smoke` (28 groups), independently
+selectable Transformer training/checkpoint-roundtrip/checkpoint-corruption/
+checkpoint-resume/inference entries, `dataset_close_failure`, and
+`review_regressions`. Transformer TEZT v2 checkpoints use canonical
+little-endian fixed-width fields, IEEE-754 bit encodings, a complete-payload
+CRC32C, explicit decode limits and transactional loads; unprotected TEZT v1 is
+rejected. Successful filesystem sync calls are checked, but physical power-loss
+durability has not been certified on a device.

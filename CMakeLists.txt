@@ -1,0 +1,115 @@
+cmake_minimum_required(VERSION 3.20)
+
+project(ai_c11_engine C)
+
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_C_EXTENSIONS OFF)
+
+add_library(tepegoz_engine STATIC
+        engine/src/ml_engine.c
+        engine/src/ml_status.c
+        engine/src/ml_log.c
+        engine/src/ml_timer.c
+        engine/src/ml_rng.c
+        engine/src/ml_config.c
+        engine/src/ml_banner.c
+        engine/src/ml_build_info.c
+        engine/src/ml_console.c
+        engine/src/ml_string_utils.c
+        engine/src/ml_validation.c
+        engine/src/ml_cli.c
+        engine/src/top_dataset.c
+        engine/src/top_tensor.c
+        engine/src/top_vector.c
+        engine/src/top_matrix.c
+        engine/src/ml_model.c
+        engine/src/ml_train.c
+        engine/src/ml_train_checkpoint.c
+        engine/src/ml_infer.c
+        engine/src/ml_transformer.c
+        engine/src/ml_transformer_train.c
+        engine/src/ml_transformer_checkpoint.c
+        engine/src/ml_transformer_infer.c
+)
+
+target_include_directories(tepegoz_engine PUBLIC
+        ${CMAKE_CURRENT_SOURCE_DIR}/engine/include
+)
+
+# Required on Unix-like GCC/Clang builds because top_matrix/top_vector use math functions.
+if (UNIX)
+    target_link_libraries(tepegoz_engine PUBLIC m)
+endif()
+
+add_executable(engine_smoke
+        engine/src/main.c
+        engine/src/ml_smoke_test.c
+        engine/src/ml_startup_tests.c
+        engine/src/ml_milestone_gate.c
+        engine/src/ml_timer_test.c
+        engine/src/ml_rng_test.c
+        engine/src/ml_cli_test.c
+        engine/src/top_vector_test.c
+        engine/src/top_dataset_test.c
+        engine/src/top_tensor_test.c
+
+        engine/src/top_matrix_test.c
+        engine/src/ml_model_test.c
+        engine/src/ml_train_test.c
+        engine/src/ml_infer_test.c
+        engine/src/ml_transformer_test.c
+        engine/src/ml_transformer_runtime_test.c
+)
+
+target_link_libraries(engine_smoke PRIVATE tepegoz_engine)
+
+enable_testing()
+add_test(NAME engine_smoke COMMAND engine_smoke)
+set_tests_properties(engine_smoke PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
+set_tests_properties(engine_smoke PROPERTIES LABELS "aggregate;tr3")
+
+add_executable(transformer_runtime_runner
+        engine/tests/transformer_runtime_runner.c
+        engine/src/ml_transformer_runtime_test.c
+)
+target_link_libraries(transformer_runtime_runner PRIVATE tepegoz_engine)
+foreach(group training checkpoint-roundtrip checkpoint-corruption checkpoint-resume inference)
+    string(REPLACE "-" "_" test_suffix "${group}")
+    add_test(NAME "transformer_${test_suffix}"
+             COMMAND transformer_runtime_runner "${group}")
+    set_tests_properties("transformer_${test_suffix}" PROPERTIES
+            WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
+            LABELS "transformer;tr3;${group}")
+endforeach()
+add_executable(dataset_close_failure engine/tests/dataset_close_failure.c)
+target_link_libraries(dataset_close_failure PRIVATE tepegoz_engine)
+add_test(NAME dataset_close_failure COMMAND dataset_close_failure)
+add_executable(review_regressions engine/tests/review_regressions.c)
+target_link_libraries(review_regressions PRIVATE tepegoz_engine)
+add_test(NAME review_regressions COMMAND review_regressions)
+
+add_executable(engine_runner
+        tools/runner/main.c
+        engine/src/ml_milestone_gate.c
+)
+
+target_link_libraries(engine_runner PRIVATE tepegoz_engine)
+
+# Strict compile settings.
+# Warnings become errors so weak C code is caught before later AI modules depend on it.
+if (MSVC)
+    target_compile_options(tepegoz_engine PRIVATE /W4 /WX)
+    target_compile_options(engine_smoke PRIVATE /W4 /WX)
+    target_compile_options(engine_runner PRIVATE /W4 /WX)
+    target_compile_options(dataset_close_failure PRIVATE /W4 /WX)
+    target_compile_options(review_regressions PRIVATE /W4 /WX)
+    target_compile_options(transformer_runtime_runner PRIVATE /W4 /WX)
+else()
+    target_compile_options(tepegoz_engine PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    target_compile_options(engine_smoke PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    target_compile_options(engine_runner PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    target_compile_options(dataset_close_failure PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    target_compile_options(review_regressions PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    target_compile_options(transformer_runtime_runner PRIVATE -Wall -Wextra -Wpedantic -Werror)
+endif()
