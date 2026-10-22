@@ -1,14 +1,15 @@
 # TR3 End-to-End Transformer v1 execution plan
 
-Status: READY FOR REVIEW. Implementation and local verification are complete.
+Status: PASS. Implementation and verification are complete, and the documented
+CPU/reference scope was owner-approved on 2026-10-22.
 This plan replaces the old interpretation of TR3 as only the parameter
-lifecycle. Approval and Release remain owner-controlled and unset.
+lifecycle. Release remains owner-controlled and unset.
 
 | Dimension | State |
 | --- | --- |
 | Implementation | COMPLETE |
 | Verification | COMPLETE |
-| Approval | UNSET |
+| Approval | APPROVED |
 | Release | UNSET |
 
 ## Baseline (2026-10-19)
@@ -144,8 +145,8 @@ train/save/resume/infer, loss reduction, deterministic resume, causal tests,
 gradient checks, and all restored fault injections are required. UBSan trap
 mode is attempted; ASan/MSVC/other platforms are recorded as NOT RUN when the
 local runtime/toolchain is unavailable. Implementation and Verification may
-become COMPLETE and overall TR3 `READY FOR REVIEW`; Approval and Release remain
-UNSET.
+become COMPLETE and overall TR3 `READY FOR REVIEW`; at that pre-approval gate,
+Approval and Release remain UNSET until their separate owner decisions.
 
 ## Expected files
 
@@ -220,8 +221,9 @@ inspection alone.
   reuses a full-window workspace (1 initialization, 11 reuses in the 12-token
   regression). CTest now exposes training, roundtrip, corruption, resume and
   inference independently while retaining the aggregate TR3 gate. The local
-  MinGW 13.1 toolchain has no `libasan`. On 2026-10-21, GitHub Actions run
-  39668420107 passed hosted ASan+LSan+UBSan and the Linux GCC/Clang, macOS
-  Clang, Windows MSVC and Windows MinGW Debug/Release matrix for commit
-  `047b0bd47fb06873d8d8bfa6cb4a69b2c8be76f9`. Physical power-loss
-  certification remains unclaimed. Approval and Release remain UNSET.
+  MinGW 13.1 toolchain has no `libasan`. GitHub Actions run 39798450271 passed
+  hosted ASan+LSan+UBSan and the Linux GCC/Clang, macOS Clang, Windows MSVC and
+  Windows MinGW Debug/Release matrix for commit
+  `e82c2ccf1e907594a6e9541375aeddd4db268ac9`. On 2026-10-22, the owner approved
+  the documented CPU/reference scope while excluding physical power-loss
+  certification. Release, TR10, TR11, SCALE-0 and SC1-SC4 remain unapproved.

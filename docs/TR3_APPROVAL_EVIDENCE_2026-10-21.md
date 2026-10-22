@@ -1,9 +1,14 @@
 # TR3 approval evidence packet - 2026-10-21
 
-Status: `READY FOR REVIEW`. Approval and Release are `UNSET`.
+Status: `PASS`. Approval is `APPROVED`; Release is `UNSET`.
 
-Evidence refreshed: 2026-10-22. Hosted compiler/platform and sanitizer gates
-are green for commit `047b0bd47fb06873d8d8bfa6cb4a69b2c8be76f9`.
+Owner approval recorded: 2026-10-22. Approval accepts the documented
+CPU/reference scope and excludes physical power-loss certification. It does not
+approve Release, TR10, TR11, SCALE-0 or SC1-SC4.
+
+Approval basis: commit `e82c2ccf1e907594a6e9541375aeddd4db268ac9` and
+GitHub Actions run
+<https://github.com/ER404NF/tepegoz/actions/runs/39798450271>.
 
 ## Implemented closure
 
@@ -56,7 +61,7 @@ Build trees:
 ## Hosted CI evidence
 
 GitHub Actions run:
-<https://github.com/ER404NF/tepegoz/actions/runs/39668420107>
+<https://github.com/ER404NF/tepegoz/actions/runs/39798450271>
 
 - Overall conclusion: PASS.
 - Linux GCC Debug and Release: PASS.
@@ -77,10 +82,10 @@ GitHub Actions run:
   tests the software contract (flush, file sync, close, atomic replacement and
   POSIX directory sync) but does not substitute for filesystem/device fault
   testing.
-- Owner Approval: not performed by this coding pass.
+- Owner Approval: performed on 2026-10-22 for the documented CPU/reference
+  scope, with the exclusions recorded above.
 - Release: not performed; it remains a separate owner-controlled gate.
 
-Immediate next action: owner review and an explicit Approval decision for the
-documented TR3 CPU/reference scope. Physical power-loss certification, TR10,
-TR11, SCALE-0 and SC1-SC4 are not included. Do not set Release as part of TR3
-Approval.
+Immediate next action: retain Release as unset and begin no deferred milestone
+without its separate authorization and dependency gate. Physical power-loss
+certification, TR10, TR11, SCALE-0 and SC1-SC4 remain unapproved.

@@ -2,9 +2,9 @@
 
 Date: 2026-10-21; evidence refreshed 2026-10-22
 Scope: current TEPEGOZ source tree after the Transformer v1 vertical-slice implementation  
-Decision: **TR3 is implemented and locally green, but remains `READY FOR REVIEW`;
-hosted sanitizer/compiler evidence is also green. Approval and Release remain
-separate owner decisions and are still unset.**
+Decision: **TR3 is implemented, verified and owner-approved for the documented
+CPU/reference scope. Release remains unset. Physical power-loss certification,
+TR10, TR11, SCALE-0 and SC1-SC4 are not approved.**
 
 ## 0. Closure update (2026-10-21)
 
@@ -15,12 +15,12 @@ rejection, durable temporary-file synchronization and transactional load/save
 tests. Focused Transformer tests are independently registered with CTest, and
 inference reuses its full-window workspace while preserving outputs on failure.
 
-Approval and Release remain unset. The bundled Windows MinGW toolchain cannot
-link ASan because `libasan` is absent. GitHub Actions run
-<https://github.com/ER404NF/tepegoz/actions/runs/39668420107> passed the hosted
+Approval was recorded on 2026-10-22; Release remains unset. The bundled Windows
+MinGW toolchain cannot link ASan because `libasan` is absent. GitHub Actions run
+<https://github.com/ER404NF/tepegoz/actions/runs/39798450271> passed the hosted
 ASan+LSan+UBSan job and the Linux GCC/Clang, macOS Clang, Windows MSVC and
 Windows MinGW Debug/Release matrix for commit
-`047b0bd47fb06873d8d8bfa6cb4a69b2c8be76f9`. Physical power-loss behavior is
+`e82c2ccf1e907594a6e9541375aeddd4db268ac9`. Physical power-loss behavior is
 not claimed beyond the implemented sync/atomic-replacement contract.
 
 ## 1. Evidence refreshed for this report
@@ -113,20 +113,16 @@ The following are not secretly included in the current TR3 result. They are expl
   multi-head cache layout and invalidation contract are fixed.
 - Broader quality evidence: the current structured-corpus loss reduction and deterministic generation tests prove mechanics, not useful language quality, generalization, safety, or production readiness.
 
-For the roadmap-defined **Transformer v1 vertical slice**, B1, B2 and the
-release-hardening evidence gates are now closed; explicit owner Approval is the
-remaining gate. If "fully done" instead means **nothing in the overall
-Transformer program remains**, TR10, TR11, SCALE-0 and SC1-SC4 must also be
-planned and completed; that separate scope must not be hidden inside TR3
-Approval.
+For the roadmap-defined **Transformer v1 vertical slice**, B1, B2, the
+release-hardening evidence gates and owner Approval are closed. If "fully done"
+instead means **nothing in the overall Transformer program remains**, TR10,
+TR11, SCALE-0 and SC1-SC4 must also be planned, approved and completed; that
+separate scope is not included in TR3 Approval.
 
 ## 5. Remaining execution order
 
-1. Owner reviews the approval packet, hosted run and documented exclusions.
-2. Owner explicitly approves or rejects TR3. Approval does not set Release.
-3. If approved, update the roadmap Approval dimension and overall TR3 status;
-   keep Release unset until a separate release decision.
-4. Begin deferred roadmap work only through its own authorization and dependency
+1. Keep Release unset until a separate owner decision.
+2. Begin deferred roadmap work only through its own authorization and dependency
    order; do not treat TR10, TR11, SCALE-0 or SC1-SC4 as covered by TR3.
 
 ## 6. Approval checklist
@@ -144,5 +140,7 @@ Do not mark TR3 `APPROVED` until all boxes below are evidenced:
   and tested to the promised level; physical power-loss certification is
   explicitly excluded.
 - [x] Roadmap and execution-plan terminology identify exactly what Approval includes and excludes.
-- [ ] Owner performs the explicit approval action; Release remains a separate decision.
+- [x] Owner approved the documented CPU/reference scope on 2026-10-22 based on
+  commit `e82c2ccf1e907594a6e9541375aeddd4db268ac9` and GitHub Actions run
+  39798450271; Release remains a separate decision.
 

@@ -1,7 +1,9 @@
 # TR3 Execution Plan - Transformer parameter lifecycle
 
-Status: READY FOR REVIEW (plan written before any TR3 code; updated after each
-function; final evidence below).
+Status: HISTORICAL TR3-A RECORD (this plan was written before any TR3 code and
+updated after each parameter-lifecycle function). The expanded End-to-End
+Transformer v1 scope was owner-approved on 2026-10-22; Release remains unset.
+`docs/ROADMAP.md` owns current status.
 
 Scope: define, allocate, initialize, validate and free transformer parameters.
 No forward pass, no CLI wiring. `--arch transformer` keeps printing
@@ -284,7 +286,8 @@ preserved).
 ## Closure of the review's open items (2026-10-06)
 
 Result of the closure run; details and evidence paths are in `docs/TR3_REVIEW_REPORT.md`.
-Approval and Release remain unset; TR4 has not started.
+At this historical checkpoint, Approval and Release were unset. The expanded
+TR3 was later approved as recorded in the roadmap; Release remains unset.
 
 - UBSan (`-fsanitize=undefined -fsanitize-undefined-trap-on-error`, all targets): the
   earlier note about a pre-existing signed overflow was true and is reproduced. It is

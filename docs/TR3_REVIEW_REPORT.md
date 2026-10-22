@@ -1,8 +1,9 @@
 # TR3 independent review report
 
-Status: evidence record for the owner's TR3 approval decision. This is not an
-approval and does not set Release. TR3 stays `READY FOR REVIEW`; TR4 has not
-started. `docs/ROADMAP.md` owns status; this file records review evidence only.
+Status: historical evidence record for the owner's TR3 approval decision. This
+report did not itself grant approval or set Release. The expanded End-to-End
+Transformer v1 scope was later owner-approved on 2026-10-22; Release remains
+unset. `docs/ROADMAP.md` owns current status.
 
 - Independent review: 2026-10-06 (reviewer is not the implementer).
 - Closure of the review's open items: 2026-10-06 (this report's final sections).
@@ -206,4 +207,6 @@ Debug, build directories `C:\tepegoz-build\tr3-ubsan` (first run) and
   (wording only; see the final report of the run)
 
 No production source, MLP code, `TEZ1` code, CLI default or existing test
-expectation changed. TR3 Approval and Release are not set; TR4 has not started.
+expectation changed. At this historical closure run, TR3 Approval and Release
+were not set. The expanded TR3 was later approved as recorded in the roadmap;
+Release remains unset.

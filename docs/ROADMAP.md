@@ -13,23 +13,23 @@ These MLP/primitive changes do not mark transformer model milestones complete.
 
 The owner rejected the former narrow TR3 definition on 2026-10-19. Parameter
 lifecycle is the component `TR3-A`; the complete `TR3 - End-to-End Transformer
-v1` implementation and local verification are now `READY FOR REVIEW`. Approval
-and Release remain unset. See section 7 and
+v1` CPU/reference scope was approved on 2026-10-22. Physical power-loss
+certification is excluded, and Release remains unset. This approval does not
+approve TR10, TR11, SCALE-0 or SC1-SC4. See section 7 and
 `TR3_END_TO_END_EXECUTION_PLAN.md`.
 
 | TR3 status dimension | State |
 | --- | --- |
 | Implementation | COMPLETE |
 | Verification | COMPLETE |
-| Approval | UNSET |
+| Approval | APPROVED |
 | Release | UNSET |
 
-Hosted verification is green for commit
-`047b0bd47fb06873d8d8bfa6cb4a69b2c8be76f9`: GitHub Actions run
-<https://github.com/ER404NF/tepegoz/actions/runs/39668420107> passed Linux
-GCC/Clang, macOS Clang, Windows MSVC, Windows MinGW and the complete
-ASan+LSan+UBSan CTest job. The remaining TR3 gate is explicit owner Approval;
-Release remains separate.
+Approval is based on commit
+`e82c2ccf1e907594a6e9541375aeddd4db268ac9`: GitHub Actions run
+<https://github.com/ER404NF/tepegoz/actions/runs/39798450271> passed all ten
+Linux GCC/Clang, macOS Clang, Windows MSVC, Windows MinGW and complete
+ASan+LSan+UBSan matrix jobs. Release remains separate.
 
 This document is the authoritative implementation roadmap for TEPEGOZ. It
 preserves the completed MLP engine as a working baseline and defines the
@@ -238,7 +238,7 @@ be silently changed or folded into the first model implementation.
 | TR0 | Architecture and roadmap contract | MS1-MS7 | PASS |
 | TR1 | Transformer tensor primitives and formal gate | TR0 | PASS |
 | TR2 | Architecture configuration and dispatch boundary | TR1 | PASS |
-| TR3 | End-to-End Transformer v1 (TR3-A through TR3-I) | TR2 | READY FOR REVIEW |
+| TR3 | End-to-End Transformer v1 (TR3-A through TR3-I) | TR2 | PASS (owner-approved; Release unset) |
 | TR3-A | Parameter lifecycle | TR2 | PASS (verified component) |
 | TR3-B | Activation/workspace lifecycle | TR3-A | PASS |
 | TR3-C | One complete block forward | TR3-B | PASS |
@@ -1576,8 +1576,9 @@ Exit criteria:
 - Full baseline regression gate and `TR3 FINAL RESULT: PASS`.
 
 Historical TR3-A closure state: TR3-A was a verified component and did not by
-itself constitute overall TR3 completion. The expanded TR3 has since reached
-`READY FOR REVIEW`; Approval and Release remain unset.
+itself constitute overall TR3 completion. The expanded TR3 subsequently reached
+`READY FOR REVIEW` and was owner-approved on 2026-10-22 for the documented
+CPU/reference scope; Release remains unset.
 
 - Implementation: `engine/include/ml_transformer.h` and
   `engine/src/ml_transformer.c` (added to `tepegoz_engine`) provide, in the
@@ -1981,8 +1982,8 @@ These requirements apply to every new milestone:
 
 ## 10. Immediate next work
 
-TR0, TR1 and TR2 are PASS. TR3-A through TR3-I pass the current local gate and
-overall TR3 implementation/verification is `READY FOR REVIEW`. The immediate
-next step is owner review and an explicit Approval decision; do not begin the
-deferred TR10/multi-head work from this status alone. Release also remains an
-independent owner-controlled decision.
+TR0, TR1 and TR2 are PASS. TR3-A through TR3-I pass, and the owner approved the
+documented TR3 CPU/reference scope on 2026-10-22. Release remains an independent
+owner-controlled decision. Physical power-loss certification, TR10, TR11,
+SCALE-0 and SC1-SC4 remain outside this approval and require their own gates and
+authorization.
