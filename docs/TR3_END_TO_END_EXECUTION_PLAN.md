@@ -204,7 +204,8 @@ inspection alone.
   CTest 3/3. A UBSan trap-mode build also completed 49/49 and passed 28/28.
   Real transformer CLI train/save/resume/infer exited 0/0/0; an unwritable
   checkpoint caused exit 1; MLP train/infer remained 0/0. ASan, MSVC, Linux,
-  macOS and physical power-loss durability remain NOT RUN/NOT PROVEN locally.
+  macOS and physical power-loss durability were NOT RUN/NOT PROVEN locally at
+  that checkpoint; hosted platform/sanitizer evidence was added later below.
 
 - TR3 release-hardening follow-up (2026-10-21): training-context setup now
   builds a complete replacement before freeing a prior live context; a failed
@@ -219,6 +220,8 @@ inspection alone.
   reuses a full-window workspace (1 initialization, 11 reuses in the 12-token
   regression). CTest now exposes training, roundtrip, corruption, resume and
   inference independently while retaining the aggregate TR3 gate. The local
-  MinGW 13.1 toolchain has no `libasan`; hosted ASan/LSan/UBSan and the Linux,
-  macOS, MSVC and MinGW Debug/Release matrix are configured in CI but remain
-  unclaimed until those external jobs run. Approval and Release remain UNSET.
+  MinGW 13.1 toolchain has no `libasan`. On 2026-10-21, GitHub Actions run
+  39668420107 passed hosted ASan+LSan+UBSan and the Linux GCC/Clang, macOS
+  Clang, Windows MSVC and Windows MinGW Debug/Release matrix for commit
+  `047b0bd47fb06873d8d8bfa6cb4a69b2c8be76f9`. Physical power-loss
+  certification remains unclaimed. Approval and Release remain UNSET.

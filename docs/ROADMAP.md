@@ -1,6 +1,6 @@
 # TEPEGOZ Development Roadmap
 
-Status date: 2026-10-19
+Status date: 2026-10-22
 
 Review repairs verified on Windows: MLP checkpoint v2 now carries full training
 state, integrity checks and bounded loading; terminal rendering and dataset
@@ -23,6 +23,13 @@ and Release remain unset. See section 7 and
 | Verification | COMPLETE |
 | Approval | UNSET |
 | Release | UNSET |
+
+Hosted verification is green for commit
+`047b0bd47fb06873d8d8bfa6cb4a69b2c8be76f9`: GitHub Actions run
+<https://github.com/ER404NF/tepegoz/actions/runs/39668420107> passed Linux
+GCC/Clang, macOS Clang, Windows MSVC, Windows MinGW and the complete
+ASan+LSan+UBSan CTest job. The remaining TR3 gate is explicit owner Approval;
+Release remains separate.
 
 This document is the authoritative implementation roadmap for TEPEGOZ. It
 preserves the completed MLP engine as a working baseline and defines the

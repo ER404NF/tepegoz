@@ -2,6 +2,9 @@
 
 Status: `READY FOR REVIEW`. Approval and Release are `UNSET`.
 
+Evidence refreshed: 2026-10-22. Hosted compiler/platform and sanitizer gates
+are green for commit `047b0bd47fb06873d8d8bfa6cb4a69b2c8be76f9`.
+
 ## Implemented closure
 
 - Training setup uses build-then-commit replacement. Repeated setup, failed
@@ -50,15 +53,26 @@ Build trees:
 - `C:\tepegoz-build\missing-work-20261021-final-debug`
 - `C:\tepegoz-build\missing-work-20261021-final-release`
 
+## Hosted CI evidence
+
+GitHub Actions run:
+<https://github.com/ER404NF/tepegoz/actions/runs/39668420107>
+
+- Overall conclusion: PASS.
+- Linux GCC Debug and Release: PASS.
+- Linux Clang Debug and Release: PASS.
+- macOS Clang Debug and Release: PASS.
+- Windows MSVC Debug and Release: PASS.
+- Windows MinGW Debug and Release: PASS.
+- Linux Clang ASan+LSan+UBSan complete CTest run: PASS.
+- The checkout is clean and local `main` matches `origin/main` at the evidenced
+  commit.
+
 ## Gates not claimed
 
 - Local ASan/LSan: not available. The bundled MinGW linker reports
-  `cannot find -lasan` during compiler validation.
-- Hosted sanitizer evidence: configured but not run here. CI runs Linux Clang
-  ASan+LSan+UBSan over the complete CTest suite.
-- Cross-platform evidence: configured but not run here. CI covers Linux
-  GCC/Clang Debug+Release, macOS Clang Debug+Release, Windows MSVC Debug+Release
-  and Windows MinGW Debug+Release.
+  `cannot find -lasan` during compiler validation. This local-toolchain limit
+  is covered by the passing hosted Linux Clang ASan+LSan+UBSan job above.
 - Physical power-loss durability: not certified. The implementation proves and
   tests the software contract (flush, file sync, close, atomic replacement and
   POSIX directory sync) but does not substitute for filesystem/device fault
@@ -66,6 +80,7 @@ Build trees:
 - Owner Approval: not performed by this coding pass.
 - Release: not performed; it remains a separate owner-controlled gate.
 
-Immediate next action: run the configured hosted CI matrix, attach its logs to
-this packet, then request the explicit owner Approval decision. Do not set
-Release as part of that approval.
+Immediate next action: owner review and an explicit Approval decision for the
+documented TR3 CPU/reference scope. Physical power-loss certification, TR10,
+TR11, SCALE-0 and SC1-SC4 are not included. Do not set Release as part of TR3
+Approval.
