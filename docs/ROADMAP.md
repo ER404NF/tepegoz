@@ -248,7 +248,7 @@ be silently changed or folded into the first model implementation.
 | TR3-G | Checkpointing and deterministic resume | TR3-F | PASS |
 | TR3-H | Autoregressive inference | TR3-G | PASS |
 | TR3-I | Final end-to-end acceptance | TR3-A-TR3-H | PASS |
-| TR10 | Multi-layer and multi-head capability | TR3 | IN PROGRESS |
+| TR10 | Multi-layer and multi-head capability | TR3 | READY FOR REVIEW |
 | TR11 | Tokenizer and production data pipeline | TR10 | DEFERRED |
 | SCALE-0 | Accelerator/distributed scope decision | TR9 profiling | DEFERRED |
 | SC1 | Accelerator backend | SCALE-0 approved | DEFERRED |
@@ -1818,8 +1818,21 @@ Required verification:
 Objective: move from the correctness reference model to a practically scalable
 transformer topology.
 
-Current status: **IN PROGRESS** pending hosted CI and owner approval. Fresh local
-strict-warning Debug and Release builds and their complete CTest suites pass.
+Current status: **READY FOR REVIEW** pending owner approval. Implementation and
+verification are complete at commit
+`669bebc2962a55fe8748d94062b27ee4138191f3`: GitHub Actions run
+<https://github.com/ER404NF/tepegoz/actions/runs/43270784927> passed all ten
+Linux GCC/Clang, macOS Clang, Windows MSVC, Windows MinGW and complete
+ASan+LSan+UBSan matrix jobs. Fresh local strict-warning Debug and Release builds
+and their complete CTest suites also pass.
+
+| TR10 status dimension | State |
+| --- | --- |
+| Implementation | COMPLETE |
+| Verification | COMPLETE |
+| Approval | UNSET |
+| Release | UNSET |
+
 `n_heads` is CLI-configurable, requires exact `d_model % n_heads == 0`, and has
 a failure-preserving `d_head` query. Q/K/V/O storage remains packed
 `d_model x d_model`, so changing the number of heads does not change parameter
@@ -1997,7 +2010,10 @@ These requirements apply to every new milestone:
 ## 10. Immediate next work
 
 TR0, TR1 and TR2 are PASS. TR3-A through TR3-I pass, and the owner approved the
-documented TR3 CPU/reference scope on 2026-10-22. Release remains an independent
-owner-controlled decision. Physical power-loss certification, TR10, TR11,
-SCALE-0 and SC1-SC4 remain outside this approval and require their own gates and
-authorization.
+documented TR3 CPU/reference scope on 2026-10-22. TR10 implementation and
+verification are complete at commit
+`669bebc2962a55fe8748d94062b27ee4138191f3` and hosted run
+<https://github.com/ER404NF/tepegoz/actions/runs/43270784927>, but TR10 approval
+and Release remain unset. TR11 remains dependency-blocked on TR10 approval.
+Physical power-loss certification, TR11, SCALE-0 and SC1-SC4 remain outside the
+TR3 approval and require their own gates and authorization.

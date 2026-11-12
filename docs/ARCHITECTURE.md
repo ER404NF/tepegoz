@@ -2008,11 +2008,14 @@ than reusing stale keys/values. Cached one-token logits must match full-context
 reference logits within the approved tolerance before cache use becomes the
 default.
 
-Verified locally: configuration/head-dimension validation, split/merge,
+Verified locally and in the complete hosted matrix: configuration/head-dimension
+validation, split/merge,
 multi-head forward/backward, optimizer coverage, checkpoint v3 with explicit v2
 one-head migration, exact multi-head resume, and transactional KV-cache
-execution are implemented. Hosted matrix verification and owner approval remain
-open; this section does not declare TR10 approved.
+execution are implemented. GitHub Actions run
+<https://github.com/ER404NF/tepegoz/actions/runs/43270784927> passed all ten jobs
+at commit `669bebc2962a55fe8748d94062b27ee4138191f3`. Owner approval remains open;
+this section does not declare TR10 approved.
 
 ## Milestone gates
 
