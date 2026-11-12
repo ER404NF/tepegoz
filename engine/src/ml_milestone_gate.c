@@ -260,15 +260,15 @@ void ml_print_tr1_completion_gate(ml_status transformer_foundation_status,
 /*
  * Configurations whose footprint the TR3 gate reports. This is a reporting
  * table only: the suite in ml_transformer_test.c owns the expected values.
- * Field order: d_model, d_ff, n_layers, max_seq_len.
+ * Field order: d_model, d_ff, n_layers, max_seq_len, n_heads.
  */
 static const ml_transformer_config k_tr3_report_configs[] = {
-    { 1, 4, 1, 1 },
-    { 2, 8, 1, 4 },
-    { 4, 16, 2, 8 },
-    { 8, 32, 3, 16 },
-    { 16, 64, 2, 32 },
-    { 32, 128, 4, 64 },
+    { 1, 4, 1, 1, 1 },
+    { 2, 8, 1, 4, 1 },
+    { 4, 16, 2, 8, 1 },
+    { 8, 32, 3, 16, 1 },
+    { 16, 64, 2, 32, 1 },
+    { 32, 128, 4, 64, 1 },
 };
 
 /* Prints one footprint line from live API calls; returns 1 if both succeeded. */

@@ -14,8 +14,9 @@ both the preserved MLP and a decoder-only causal transformer v1:
 - A from-scratch tensor math layer: matmul, bias, ReLU, softmax,
   cross-entropy, embeddings, temperature scaling, top-k filtering, and
   multinomial sampling -- forward and backward passes for all of it
-- A single-hidden-layer MLP model and a parallel pre-norm, single-head
-  transformer with learned byte/position embeddings and stacked residual blocks
+- A single-hidden-layer MLP model and a parallel pre-norm, configurable
+  multi-head transformer with learned byte/position embeddings, stacked
+  residual blocks, and an incremental per-layer KV cache
 - A training loop with periodic validation-loss reporting and checkpointing
 - Autoregressive text generation from a saved checkpoint
 
@@ -40,7 +41,7 @@ engine_runner infer --ckpt model.bin --prompt "once upon a time" \
 
 # Train and use the transformer path (TEZT checkpoint, distinct from MLP TEZ1)
 engine_runner train --arch transformer --data corpus.txt --n_layers 2 \
-    --d_model 16 --d_ff 64 --max_seq_len 8 --optimizer adam \
+    --n_heads 4 --d_model 16 --d_ff 64 --max_seq_len 8 --optimizer adam \
     --steps 1000 --eval_every 100 --save_every 200 --ckpt model.tezt
 engine_runner infer --arch transformer --ckpt model.tezt --prompt "once" \
     --steps 200 --temp 0.8 --topk 20
@@ -80,7 +81,7 @@ cmake --build cmake-build-debug --target engine_smoke
 cmake --build cmake-build-debug --target engine_runner
 ```
 
-## Checkpoint and test updates (2026-09-10)
+## Checkpoint, inference, and test behavior
 
 Training checkpoints now preserve model weights, optimizer state, both RNG
 positions and global progress. Repeating a train invocation with the same data,
@@ -99,8 +100,9 @@ After building all targets, run `ctest --test-dir cmake-build-debug --output-on-
 The registered tests include `engine_smoke` (28 groups), independently
 selectable Transformer training/checkpoint-roundtrip/checkpoint-corruption/
 checkpoint-resume/inference entries, `dataset_close_failure`, and
-`review_regressions`. Transformer TEZT v2 checkpoints use canonical
+`review_regressions`. Transformer TEZT v3 checkpoints use canonical
 little-endian fixed-width fields, IEEE-754 bit encodings, a complete-payload
 CRC32C, explicit decode limits and transactional loads; unprotected TEZT v1 is
-rejected. Successful filesystem sync calls are checked, but physical power-loss
+rejected, while authenticated v2 files migrate explicitly to one head.
+Successful filesystem sync calls are checked, but physical power-loss
 durability has not been certified on a device.

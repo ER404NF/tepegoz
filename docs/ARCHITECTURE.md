@@ -1954,21 +1954,65 @@ seed, dataset content/split hash, parameter count, model/state finiteness,
 global step, both RNG states and exact EOF before replacing live state.
 
 Inference accepts any nonempty byte prompt, retains its trailing
-`max_seq_len` bytes, recomputes forward per generated token and uses only the
-last-position logits. Workspace ownership is reused whenever the retained
-context length is unchanged (one initialization after the window is full), and
-generation stages bytes so output/count/statistics remain unchanged on failure.
+`max_seq_len` bytes and uses only the last-position logits. A session-owned KV
+cache appends growing contexts without allocation. Because learned absolute
+positions change when a full context shifts left, rollover resets and prefills
+the cache from the retained window. Generation stages bytes so
+output/count/statistics remain unchanged on failure.
 Temperature scaling subtracts the maximum first; top-k 1 is deterministic
 argmax, while other modes sample from a dedicated seeded RNG.
 `ml_transformer_roll_context` grows short contexts and left-shifts full ones;
 this primitive has a direct known-answer rollover test independent of learned
 model behavior.
 
-KV caching remains outside Transformer v1. It is assigned to TR10 after the
-multi-head configuration and per-layer head layout are fixed, because those are
-the serialized cache shape and invalidation contract. TR3 therefore promises
-allocation reuse, not sub-quadratic token generation; the allocation-count test
-is the acceptance evidence for this bounded optimization.
+TR3's full-context forward remains the correctness oracle. TR10 adds incremental
+KV caching only after fixing the multi-head configuration, per-layer layout and
+invalidation contract; cached logits are checked bit-for-bit against that oracle
+for growing and reset/refilled contexts.
+
+## TR10 multi-head topology contract
+
+TR10 retains the existing pre-normalization block, learned absolute positions,
+ReLU feedforward and separate bias-free Q/K/V/O projections. No profiler or
+quality evidence currently justifies changing positions or activation, so those
+choices remain stable while multi-head correctness is established.
+
+`ml_transformer_config.n_heads` is positive and must divide `d_model` exactly;
+`d_head = d_model / n_heads`. Q, K and V remain separate packed `d_model x
+d_model` matrices. Columns `[h*d_head, (h+1)*d_head)` are head `h`'s independent
+projection parameters. The packed representation preserves the established
+one-head draw order, parameter count and optimizer coverage while avoiding a
+separate allocation per head. It does not share a head's projected state with
+another head.
+
+The execution layout splits projected `(batch*sequence) x d_model` rows into
+contiguous head-major storage `[batch, head, sequence, d_head]`. Attention scores
+and the causal mask are `[batch, head, query, key]`; head outputs merge back to
+`[batch, sequence, d_model]` before the existing output projection. Backward
+performs the inverse merge/split and accumulates every head's disjoint packed
+Q/K/V columns before the shared input-gradient reductions. Residual placement,
+LayerNorm placement and per-layer parameter ownership do not change.
+
+The workspace owns all split Q/K/V, per-head probabilities, head outputs and
+backward scratch; compute calls allocate nothing. Optimizers continue to cover
+the complete packed matrices. Checkpoint format v2 has no `n_heads` field and is
+therefore decoded explicitly as one head. Format v3 records `n_heads`; new saves
+always use v3 and reject invalid or non-divisible serialized topology.
+
+The inference cache has logical shape
+`[layer, head, position, d_head]` for both K and V and is owned by one inference
+session. Reset, model/config change and context discontinuity invalidate it.
+With learned absolute positions, a full-window left rollover changes every
+retained token's position, so rollover invalidates and prefills the cache rather
+than reusing stale keys/values. Cached one-token logits must match full-context
+reference logits within the approved tolerance before cache use becomes the
+default.
+
+Verified locally: configuration/head-dimension validation, split/merge,
+multi-head forward/backward, optimizer coverage, checkpoint v3 with explicit v2
+one-head migration, exact multi-head resume, and transactional KV-cache
+execution are implemented. Hosted matrix verification and owner approval remain
+open; this section does not declare TR10 approved.
 
 ## Milestone gates
 

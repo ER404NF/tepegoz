@@ -22,7 +22,8 @@ static int ml_transformer_training_config_valid(const ml_cli_config* config) {
     return config != NULL && config->arch == ML_CLI_ARCH_TRANSFORMER &&
            config->data_path != NULL && config->seed > 0u &&
            config->seed <= UINT32_MAX && config->batch > 0 && config->steps > 0 &&
-           config->n_layers > 0 && config->d_model > 0 && config->d_ff > 0 &&
+           config->n_layers > 0 && config->n_heads > 0 && config->d_model > 0 &&
+           config->d_model % config->n_heads == 0 && config->d_ff > 0 &&
            config->max_seq_len > 0 && isfinite(config->lr) && config->lr > 0.0 &&
            ml_cli_validate_training_numeric(config) == ML_STATUS_OK;
 }
@@ -60,6 +61,7 @@ static int ml_transformer_train_context_is_valid(
         context->workspace.config.d_model != context->model.config.d_model ||
         context->workspace.config.d_ff != context->model.config.d_ff ||
         context->workspace.config.n_layers != context->model.config.n_layers ||
+        context->workspace.config.n_heads != context->model.config.n_heads ||
         context->workspace.config.max_seq_len !=
             context->model.config.max_seq_len ||
         context->workspace.batch_size <= 0 ||
@@ -117,6 +119,7 @@ ml_status ml_transformer_train_setup(ml_transformer_train_context* context,
     model_config.d_ff = config->d_ff;
     model_config.n_layers = config->n_layers;
     model_config.max_seq_len = config->max_seq_len;
+    model_config.n_heads = config->n_heads;
     top_dataset_set_empty(&replacement.dataset);
     ml_transformer_set_empty(&replacement.model);
     ml_transformer_gradients_set_empty(&replacement.gradients);

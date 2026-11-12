@@ -19,12 +19,13 @@
 #endif
 
 #define CHECKPOINT_ENVELOPE_BYTES 20u
-#define CHECKPOINT_PAYLOAD_FIXED_BYTES 148u
+#define CHECKPOINT_PAYLOAD_FIXED_BYTES_V2 148u
+#define CHECKPOINT_PAYLOAD_FIXED_BYTES_V3 152u
 #define CHECKPOINT_FLOAT_FORMAT_IEEE754 1u
 
-_Static_assert(sizeof(f32) == 4u, "TEZT v2 requires 32-bit f32");
-_Static_assert(sizeof(double) == 8u, "TEZT v2 requires 64-bit double");
-_Static_assert(FLT_RADIX == 2, "TEZT v2 requires binary floating point");
+_Static_assert(sizeof(f32) == 4u, "TEZT requires 32-bit f32");
+_Static_assert(sizeof(double) == 8u, "TEZT requires 64-bit double");
+_Static_assert(FLT_RADIX == 2, "TEZT requires binary floating point");
 
 static const unsigned char k_transformer_magic[4] = { 'T', 'E', 'Z', 'T' };
 
@@ -282,6 +283,9 @@ static int checkpoint_config_within_limits(const ml_transformer_config* config,
         config->d_ff <= 0 || config->d_ff > ML_TRANSFORMER_CHECKPOINT_MAX_D_FF ||
         config->n_layers <= 0 ||
         config->n_layers > ML_TRANSFORMER_CHECKPOINT_MAX_LAYERS ||
+        config->n_heads <= 0 ||
+        config->n_heads > ML_TRANSFORMER_CHECKPOINT_MAX_HEADS ||
+        config->d_model % config->n_heads != 0 ||
         config->max_seq_len <= 0 ||
         config->max_seq_len > ML_TRANSFORMER_CHECKPOINT_MAX_SEQUENCE ||
         ml_transformer_config_param_count(config, &count) != ML_STATUS_OK ||
@@ -301,17 +305,20 @@ static int checkpoint_model_is_empty(const ml_transformer* model) {
 
 static int checkpoint_payload_size(size_t param_count,
                                    uint32_t optimizer,
+                                   size_t fixed_bytes,
                                    size_t* out_size) {
     size_t copies;
     size_t value_bytes;
     if (out_size == NULL ||
+        (fixed_bytes != CHECKPOINT_PAYLOAD_FIXED_BYTES_V2 &&
+         fixed_bytes != CHECKPOINT_PAYLOAD_FIXED_BYTES_V3) ||
         (optimizer != (uint32_t)ML_CLI_OPTIMIZER_SGD &&
          optimizer != (uint32_t)ML_CLI_OPTIMIZER_ADAM)) return 0;
     copies = optimizer == (uint32_t)ML_CLI_OPTIMIZER_ADAM ? 3u : 1u;
-    if (param_count > (SIZE_MAX - CHECKPOINT_PAYLOAD_FIXED_BYTES) /
+    if (param_count > (SIZE_MAX - fixed_bytes) /
                           (copies * sizeof(f32))) return 0;
     value_bytes = param_count * copies * sizeof(f32);
-    *out_size = CHECKPOINT_PAYLOAD_FIXED_BYTES + value_bytes;
+    *out_size = fixed_bytes + value_bytes;
     return *out_size <= ML_TRANSFORMER_CHECKPOINT_MAX_FILE_BYTES -
                             CHECKPOINT_ENVELOPE_BYTES;
 }
@@ -322,6 +329,7 @@ static int checkpoint_encode_metadata(checkpoint_writer* writer,
            checkpoint_put_i32(writer, metadata->model_config.d_model) &&
            checkpoint_put_i32(writer, metadata->model_config.d_ff) &&
            checkpoint_put_i32(writer, metadata->model_config.n_layers) &&
+           checkpoint_put_i32(writer, metadata->model_config.n_heads) &&
            checkpoint_put_i32(writer, metadata->model_config.max_seq_len) &&
            checkpoint_put_u32(writer, metadata->optimizer) &&
            checkpoint_put_u64(writer, metadata->completed_steps) &&
@@ -347,7 +355,8 @@ static int checkpoint_encode_metadata(checkpoint_writer* writer,
 }
 
 static int checkpoint_decode_metadata(checkpoint_reader* reader,
-                                      checkpoint_metadata* metadata) {
+                                      checkpoint_metadata* metadata,
+                                      uint32_t version) {
     uint32_t float_format;
     uint32_t train_seeded;
     uint32_t eval_seeded;
@@ -357,8 +366,17 @@ static int checkpoint_decode_metadata(checkpoint_reader* reader,
         float_format != CHECKPOINT_FLOAT_FORMAT_IEEE754 ||
         !checkpoint_get_i32(reader, &metadata->model_config.d_model) ||
         !checkpoint_get_i32(reader, &metadata->model_config.d_ff) ||
-        !checkpoint_get_i32(reader, &metadata->model_config.n_layers) ||
-        !checkpoint_get_i32(reader, &metadata->model_config.max_seq_len) ||
+        !checkpoint_get_i32(reader, &metadata->model_config.n_layers)) {
+        return 0;
+    }
+    if (version == ML_TRANSFORMER_CHECKPOINT_VERSION) {
+        if (!checkpoint_get_i32(reader, &metadata->model_config.n_heads)) return 0;
+    } else if (version == ML_TRANSFORMER_CHECKPOINT_LEGACY_VERSION) {
+        metadata->model_config.n_heads = 1;
+    } else {
+        return 0;
+    }
+    if (!checkpoint_get_i32(reader, &metadata->model_config.max_seq_len) ||
         !checkpoint_get_u32(reader, &metadata->optimizer) ||
         !checkpoint_get_u64(reader, &metadata->completed_steps) ||
         !checkpoint_get_u32(reader, &metadata->train_rng.state) ||
@@ -555,7 +573,8 @@ static ml_status checkpoint_decode(const char* path,
         !checkpoint_get_u32(&envelope, &version) ||
         !checkpoint_get_u64(&envelope, &payload_length) ||
         memcmp(magic, k_transformer_magic, sizeof(magic)) != 0 ||
-        version != ML_TRANSFORMER_CHECKPOINT_VERSION ||
+        (version != ML_TRANSFORMER_CHECKPOINT_VERSION &&
+         version != ML_TRANSFORMER_CHECKPOINT_LEGACY_VERSION) ||
         payload_length > (uint64_t)(ML_TRANSFORMER_CHECKPOINT_MAX_FILE_BYTES -
                                     CHECKPOINT_ENVELOPE_BYTES) ||
         payload_length != (uint64_t)(file_size - CHECKPOINT_ENVELOPE_BYTES)) goto done;
@@ -565,7 +584,7 @@ static ml_status checkpoint_decode(const char* path,
     envelope.position = 16u + payload.size;
     if (!checkpoint_get_u32(&envelope, &stored_checksum) ||
         stored_checksum != checkpoint_crc32c(payload.data, payload.size)) goto done;
-    if (!checkpoint_decode_metadata(&payload, metadata) ||
+    if (!checkpoint_decode_metadata(&payload, metadata, version) ||
         !checkpoint_config_within_limits(&metadata->model_config, &expected_params) ||
         metadata->param_count != (uint64_t)expected_params ||
         metadata->model_value_count != (uint64_t)expected_params ||
@@ -573,6 +592,9 @@ static ml_status checkpoint_decode(const char* path,
             (metadata->optimizer == (uint32_t)ML_CLI_OPTIMIZER_ADAM
                  ? (uint64_t)expected_params * 2u : 0u) ||
         !checkpoint_payload_size(expected_params, metadata->optimizer,
+                                  version == ML_TRANSFORMER_CHECKPOINT_LEGACY_VERSION
+                                      ? CHECKPOINT_PAYLOAD_FIXED_BYTES_V2
+                                      : CHECKPOINT_PAYLOAD_FIXED_BYTES_V3,
                                  &expected_payload) ||
         expected_payload != payload.size ||
         metadata->train_rng.is_seeded != 1 || metadata->train_rng.state == 0u ||
@@ -635,7 +657,9 @@ ml_status ml_transformer_checkpoint_save(
         (config->optimizer == ML_CLI_OPTIMIZER_ADAM &&
          !ml_transformer_adam_is_valid(&context->adam, &context->model)) ||
         !checkpoint_payload_size(context->model.param_count,
-                                 (uint32_t)config->optimizer, &payload_size)) {
+                                 (uint32_t)config->optimizer,
+                                 CHECKPOINT_PAYLOAD_FIXED_BYTES_V3,
+                                 &payload_size)) {
         return ML_STATUS_INVALID_ARGUMENT;
     }
     memset(&metadata, 0, sizeof(metadata));

@@ -5,7 +5,8 @@
 #include "ml_status.h"
 #include "ml_transformer_train.h"
 
-#define ML_TRANSFORMER_CHECKPOINT_VERSION 2u
+#define ML_TRANSFORMER_CHECKPOINT_VERSION 3u
+#define ML_TRANSFORMER_CHECKPOINT_LEGACY_VERSION 2u
 
 /* Hard decode limits are checked before model or optimizer allocation. */
 #define ML_TRANSFORMER_CHECKPOINT_MAX_FILE_BYTES (256u * 1024u * 1024u)
@@ -13,13 +14,16 @@
 #define ML_TRANSFORMER_CHECKPOINT_MAX_D_MODEL 4096
 #define ML_TRANSFORMER_CHECKPOINT_MAX_D_FF 16384
 #define ML_TRANSFORMER_CHECKPOINT_MAX_LAYERS 256
+#define ML_TRANSFORMER_CHECKPOINT_MAX_HEADS 4096
 #define ML_TRANSFORMER_CHECKPOINT_MAX_SEQUENCE 65536
 
 /*
- * TEZT v2 is canonical little-endian. Its payload uses fixed-width integers
+ * TEZT v2/v3 is canonical little-endian. Its payload uses fixed-width integers
  * and IEEE-754 binary32/binary64 bit patterns and ends with a CRC32C over the
  * complete metadata/model/optimizer payload. v1 files are intentionally
  * rejected because they have native-layout fields and no integrity proof.
+ * Version 2 carries no n_heads field and is migrated as exactly one attention
+ * head. Version 3 records n_heads explicitly. New saves always write v3.
  */
 
 /* Deterministic, process-global I/O fault seam for the sequential test suite. */

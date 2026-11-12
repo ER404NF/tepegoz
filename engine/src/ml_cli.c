@@ -27,6 +27,7 @@
 #define ML_CLI_DEFAULT_EPS 1e-8
 #define ML_CLI_DEFAULT_ARCH ML_CLI_ARCH_MLP
 #define ML_CLI_DEFAULT_N_LAYERS 2
+#define ML_CLI_DEFAULT_N_HEADS 1
 #define ML_CLI_DEFAULT_D_MODEL 16
 #define ML_CLI_DEFAULT_D_FF 64
 #define ML_CLI_DEFAULT_MAX_SEQ_LEN 8
@@ -253,6 +254,14 @@ static ml_status ml_cli_parse_common_option(int argc,
         return ml_cli_parse_int_value(argv[*index], 1, &cfg->n_layers);
     }
 
+    if (ml_cli_is_flag(arg, "--n_heads")) {
+        if (!ml_cli_has_value(argc, *index)) {
+            return ML_STATUS_INVALID_ARGUMENT;
+        }
+        *index += 1;
+        return ml_cli_parse_int_value(argv[*index], 1, &cfg->n_heads);
+    }
+
     if (ml_cli_is_flag(arg, "--d_model")) {
         if (!ml_cli_has_value(argc, *index)) {
             return ML_STATUS_INVALID_ARGUMENT;
@@ -309,6 +318,7 @@ void ml_cli_config_set_defaults(ml_cli_config* cfg) {
     cfg->eps = ML_CLI_DEFAULT_EPS;
 
     cfg->n_layers = ML_CLI_DEFAULT_N_LAYERS;
+    cfg->n_heads = ML_CLI_DEFAULT_N_HEADS;
     cfg->d_model = ML_CLI_DEFAULT_D_MODEL;
     cfg->d_ff = ML_CLI_DEFAULT_D_FF;
     cfg->max_seq_len = ML_CLI_DEFAULT_MAX_SEQ_LEN;
@@ -428,7 +438,9 @@ ml_status ml_cli_parse(int argc, char** argv, ml_cli_config* out_cfg) {
             }
         }
 
-        if (cfg.data_path == NULL || ml_cli_validate_training_numeric(&cfg) != ML_STATUS_OK) {
+        if (cfg.data_path == NULL || ml_cli_validate_training_numeric(&cfg) != ML_STATUS_OK ||
+            (cfg.arch == ML_CLI_ARCH_TRANSFORMER &&
+             cfg.d_model % cfg.n_heads != 0)) {
             return ML_STATUS_INVALID_ARGUMENT;
         }
 
@@ -570,6 +582,7 @@ void ml_cli_print_usage(const char* program_name) {
     printf("  --beta2 X   (adam only, default 0.999)\n");
     printf("  --eps X     (adam only, default 1e-8)\n");
     printf("  --n_layers N    (transformer arch only, default 2)\n");
+    printf("  --n_heads N     (transformer arch only, default 1; must divide d_model)\n");
     printf("  --d_model N     (transformer arch only, default 16)\n");
     printf("  --d_ff N        (transformer arch only, default 64)\n");
     printf("  --max_seq_len N (transformer arch only, default 8)\n");
@@ -620,6 +633,7 @@ void ml_cli_print_config(const ml_cli_config* cfg) {
     printf("  beta2: %.17g\n", cfg->beta2);
     printf("  eps: %.17g\n", cfg->eps);
     printf("  n_layers: %d\n", cfg->n_layers);
+    printf("  n_heads: %d\n", cfg->n_heads);
     printf("  d_model: %d\n", cfg->d_model);
     printf("  d_ff: %d\n", cfg->d_ff);
     printf("  max_seq_len: %d\n", cfg->max_seq_len);

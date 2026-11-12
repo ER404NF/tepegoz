@@ -68,11 +68,11 @@ typedef struct {
      * Transformer-only shape fields (roadmap milestone TR2/TR3), parsed and
      * validated in train mode the same way ctx/d_embed/h_dim are, but only
      * consumed once arch == ML_CLI_ARCH_TRANSFORMER and a transformer model
-     * is actually constructed (TR3+). n_heads is not a CLI-exposed field:
-     * it is fixed at 1 (single-head attention) until roadmap milestone
-     * TR10 introduces multi-head support.
+     * is actually constructed (TR3+). n_heads must divide d_model exactly for
+     * the transformer architecture.
      */
     int n_layers;
+    int n_heads;
     int d_model;
     int d_ff;
     int max_seq_len;

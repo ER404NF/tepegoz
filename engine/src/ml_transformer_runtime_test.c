@@ -30,6 +30,7 @@ static int runtime_mat_empty(mat_t m) {
 static int runtime_workspace_empty(const ml_transformer_workspace* w) {
     return w != NULL && w->config.d_model == 0 && w->config.d_ff == 0 &&
            w->config.n_layers == 0 && w->config.max_seq_len == 0 &&
+           w->config.n_heads == 0 &&
            w->batch_size == 0 && w->sequence_length == 0 &&
            w->element_count == 0u && w->allocator.calloc_fn == NULL &&
            w->allocator.free_fn == NULL && w->allocator.ctx == NULL &&
@@ -57,7 +58,9 @@ static ml_status runtime_test_workspace_empty(void) {
 }
 
 static ml_status runtime_test_workspace_sizes(void) {
-    const ml_transformer_config cfg = { 2, 4, 2, 3 };
+    const ml_transformer_config cfg = { 2, 4, 2, 3, 1 };
+    const ml_transformer_config multihead_cfg = { 4, 8, 2, 3, 2 };
+    const ml_transformer_config row_overflow_cfg = { 1, 1, 1, INT32_MAX, 1 };
     ml_transformer_config bad = cfg;
     size_t count = TR3B_SENTINEL;
     size_t bytes = TR3B_SENTINEL;
@@ -65,6 +68,13 @@ static ml_status runtime_test_workspace_sizes(void) {
     if (ml_transformer_workspace_element_count(&cfg, 2, 3, &count) != ML_STATUS_OK ||
         ml_transformer_workspace_byte_size(&cfg, 2, 3, &bytes) != ML_STATUS_OK ||
         count != 2100u || bytes != 8400u) {
+        return ML_STATUS_ERROR;
+    }
+    if (ml_transformer_workspace_element_count(&multihead_cfg, 2, 3, &count) !=
+            ML_STATUS_OK ||
+        ml_transformer_workspace_byte_size(&multihead_cfg, 2, 3, &bytes) !=
+            ML_STATUS_OK ||
+        count != 2664u || bytes != 10656u) {
         return ML_STATUS_ERROR;
     }
     count = TR3B_SENTINEL;
@@ -80,6 +90,8 @@ static ml_status runtime_test_workspace_sizes(void) {
             ML_STATUS_INVALID_ARGUMENT ||
         ml_transformer_workspace_element_count(&cfg, 2, 4, &count) !=
             ML_STATUS_INVALID_ARGUMENT ||
+        ml_transformer_workspace_element_count(&row_overflow_cfg, INT32_MAX, 2,
+                                               &count) != ML_STATUS_INVALID_ARGUMENT ||
         ml_transformer_workspace_element_count(&cfg, 2, 3, NULL) !=
             ML_STATUS_INVALID_ARGUMENT ||
         ml_transformer_workspace_byte_size(&cfg, 2, 3, NULL) !=
@@ -99,14 +111,17 @@ static ml_status runtime_test_workspace_sizes(void) {
 }
 
 static int runtime_layer_shapes(const ml_transformer_layer_workspace* l,
-                                int rows, int d, int f, int s) {
+                                int rows, int d, int f, int s, int n_heads) {
+    const int head_rows = rows * n_heads;
+    const int head_dim = d / n_heads;
+
     return l->input.rows == rows && l->input.cols == d &&
            l->ln1.rows == rows && l->ln1.cols == d &&
-           l->q.rows == rows && l->q.cols == d &&
-           l->k.rows == rows && l->k.cols == d &&
-           l->v.rows == rows && l->v.cols == d &&
-           l->attention_probs.rows == rows && l->attention_probs.cols == s &&
-           l->attention_output.rows == rows && l->attention_output.cols == d &&
+           l->q.rows == head_rows && l->q.cols == head_dim &&
+           l->k.rows == head_rows && l->k.cols == head_dim &&
+           l->v.rows == head_rows && l->v.cols == head_dim &&
+           l->attention_probs.rows == head_rows && l->attention_probs.cols == s &&
+           l->attention_output.rows == head_rows && l->attention_output.cols == head_dim &&
            l->projected_attention.rows == rows && l->projected_attention.cols == d &&
            l->residual1.rows == rows && l->residual1.cols == d &&
            l->ln2.rows == rows && l->ln2.cols == d &&
@@ -117,15 +132,15 @@ static int runtime_layer_shapes(const ml_transformer_layer_workspace* l,
 }
 
 static ml_status runtime_test_workspace_init_reset_free(void) {
-    const ml_transformer_config cfg = { 3, 5, 2, 4 };
+    const ml_transformer_config cfg = { 3, 5, 2, 4, 1 };
     ml_transformer_workspace w;
     size_t i;
 
     ml_transformer_workspace_set_empty(&w);
     if (ml_transformer_workspace_init(&w, &cfg, 2, 4) != ML_STATUS_OK ||
         !ml_transformer_workspace_is_valid(&w) || w.element_count == 0u ||
-        !runtime_layer_shapes(&w.layers[0], 8, 3, 5, 4) ||
-        !runtime_layer_shapes(&w.layers[1], 8, 3, 5, 4) ||
+        !runtime_layer_shapes(&w.layers[0], 8, 3, 5, 4, 1) ||
+        !runtime_layer_shapes(&w.layers[1], 8, 3, 5, 4, 1) ||
         w.final_norm.rows != 8 || w.final_norm.cols != 3 ||
         w.logits.rows != 8 || w.logits.cols != ML_TRANSFORMER_VOCAB_SIZE) {
         ml_transformer_workspace_free(&w);
@@ -158,6 +173,26 @@ static ml_status runtime_test_workspace_init_reset_free(void) {
     return runtime_workspace_empty(&w) ? ML_STATUS_OK : ML_STATUS_ERROR;
 }
 
+static ml_status runtime_test_workspace_multihead_layout(void) {
+    const ml_transformer_config cfg = { 4, 8, 2, 3, 2 };
+    ml_transformer_workspace w;
+    ml_status result = ML_STATUS_ERROR;
+
+    ml_transformer_workspace_set_empty(&w);
+    if (ml_transformer_workspace_init(&w, &cfg, 2, 3) != ML_STATUS_OK ||
+        !ml_transformer_workspace_is_valid(&w) || w.element_count != 2664u ||
+        !runtime_layer_shapes(&w.layers[0], 6, 4, 8, 3, 2) ||
+        !runtime_layer_shapes(&w.layers[1], 6, 4, 8, 3, 2) ||
+        w.scratch_attention_a.rows != 12 || w.scratch_attention_a.cols != 3 ||
+        w.scratch_attention_b.rows != 12 || w.scratch_attention_b.cols != 3) {
+        goto done;
+    }
+    result = ML_STATUS_OK;
+done:
+    ml_transformer_workspace_free(&w);
+    return result;
+}
+
 typedef struct {
     size_t calls;
     size_t fail_at;
@@ -184,7 +219,7 @@ static void runtime_test_free(void* ctx, void* ptr) {
 }
 
 static ml_status runtime_test_workspace_allocation_failures(void) {
-    const ml_transformer_config cfg = { 4, 8, 2, 4 };
+    const ml_transformer_config cfg = { 4, 8, 2, 4, 2 };
     size_t fail_at;
 
     for (fail_at = 0; fail_at < 2u; ++fail_at) {
@@ -234,6 +269,7 @@ ml_status ml_run_transformer_workspace_tests(void) {
         { "workspace-empty", runtime_test_workspace_empty },
         { "workspace-sizes", runtime_test_workspace_sizes },
         { "workspace-init-reset-free", runtime_test_workspace_init_reset_free },
+        { "workspace-multihead-layout", runtime_test_workspace_multihead_layout },
         { "workspace-allocation-failures", runtime_test_workspace_allocation_failures },
     };
     return runtime_run_cases("workspace", cases, sizeof(cases) / sizeof(cases[0]));
@@ -251,31 +287,37 @@ static void runtime_zero_block(ml_transformer_block* block) {
 }
 
 static ml_status runtime_test_block_zero_sublayers_identity(void) {
-    const ml_transformer_config cfg = { 3, 5, 1, 3 };
+    const ml_transformer_config cfg = { 4, 5, 2, 3, 2 };
     ml_transformer model;
     ml_transformer_workspace workspace;
-    mat_t input = mat_alloc(6, 3);
-    mat_t output = mat_alloc(6, 3);
+    mat_t input = mat_alloc(6, 4);
+    mat_t output = mat_alloc(6, 4);
+    mat_t second_output = mat_alloc(6, 4);
     size_t i;
     ml_status result = ML_STATUS_ERROR;
 
     ml_transformer_set_empty(&model);
     ml_transformer_workspace_set_empty(&workspace);
-    if (input.data == NULL || output.data == NULL ||
+    if (input.data == NULL || output.data == NULL || second_output.data == NULL ||
         ml_transformer_init(&model, &cfg, 7u) != ML_STATUS_OK ||
         ml_transformer_workspace_init(&workspace, &cfg, 2, 3) != ML_STATUS_OK) {
         goto done;
     }
     runtime_zero_block(&model.blocks[0]);
-    for (i = 0; i < 18u; ++i) input.data[i] = (f32)((int)i - 9) * 0.125f;
+    runtime_zero_block(&model.blocks[1]);
+    for (i = 0; i < 24u; ++i) input.data[i] = (f32)((int)i - 12) * 0.125f;
     if (ml_transformer_block_forward(&model, 0, input, output, &workspace) == ML_STATUS_OK &&
-        memcmp(input.data, output.data, 18u * sizeof(f32)) == 0 &&
+        ml_transformer_block_forward(&model, 1, output, second_output,
+                                     &workspace) == ML_STATUS_OK &&
+        memcmp(input.data, output.data, 24u * sizeof(f32)) == 0 &&
+        memcmp(input.data, second_output.data, 24u * sizeof(f32)) == 0 &&
         ml_transformer_is_valid(&model)) {
         result = ML_STATUS_OK;
     }
 done:
     mat_free(&input);
     mat_free(&output);
+    mat_free(&second_output);
     ml_transformer_workspace_free(&workspace);
     ml_transformer_free(&model);
     return result;
@@ -288,7 +330,7 @@ static int runtime_rows_equal(const mat_t* a, const mat_t* b, int first, int cou
 }
 
 static ml_status runtime_test_block_causal_and_batch_isolation(void) {
-    const ml_transformer_config cfg = { 4, 7, 1, 3 };
+    const ml_transformer_config cfg = { 4, 7, 1, 3, 1 };
     ml_transformer model;
     ml_transformer_workspace workspace;
     mat_t input_a = mat_alloc(6, 4);
@@ -333,7 +375,7 @@ ml_status ml_run_transformer_block_forward_tests(void) {
 }
 
 static ml_status runtime_test_model_forward_deterministic_and_causal(void) {
-    const ml_transformer_config cfg = { 4, 7, 2, 3 };
+    const ml_transformer_config cfg = { 4, 7, 2, 3, 1 };
     const uint8_t tokens_a[6] = { 4u, 4u, 4u, 9u, 8u, 7u };
     uint8_t tokens_b[6];
     ml_transformer model;
@@ -363,8 +405,79 @@ done:
     return result;
 }
 
+static ml_status runtime_test_model_forward_multihead_partition_and_mask(void) {
+    const ml_transformer_config cfg = { 4, 7, 1, 3, 2 };
+    const uint8_t tokens_a[3] = { 4u, 5u, 6u };
+    uint8_t tokens_b[3] = { 4u, 5u, 99u };
+    f32 baseline_q[12];
+    ml_transformer model;
+    ml_transformer_workspace workspace;
+    mat_t logits_a = mat_alloc(3, ML_TRANSFORMER_VOCAB_SIZE);
+    mat_t logits_b = mat_alloc(3, ML_TRANSFORMER_VOCAB_SIZE);
+    ml_status result = ML_STATUS_ERROR;
+    int head;
+    int position;
+    int key;
+    int row;
+    int changed = 0;
+
+    ml_transformer_set_empty(&model);
+    ml_transformer_workspace_set_empty(&workspace);
+    if (logits_a.data == NULL || logits_b.data == NULL ||
+        ml_transformer_init(&model, &cfg, 29u) != ML_STATUS_OK ||
+        ml_transformer_workspace_init(&workspace, &cfg, 1, 3) != ML_STATUS_OK ||
+        ml_transformer_forward(&model, tokens_a, 3u, 1, 3, logits_a,
+                               &workspace) != ML_STATUS_OK) {
+        goto done;
+    }
+    memcpy(baseline_q, workspace.layers[0].q.data, sizeof(baseline_q));
+    if (ml_transformer_forward(&model, tokens_a, 3u, 1, 3, logits_b,
+                               &workspace) != ML_STATUS_OK ||
+        memcmp(logits_a.data, logits_b.data,
+               3u * ML_TRANSFORMER_VOCAB_SIZE * sizeof(f32)) != 0 ||
+        ml_transformer_forward(&model, tokens_b, 3u, 1, 3, logits_b,
+                               &workspace) != ML_STATUS_OK ||
+        !runtime_rows_equal(&logits_a, &logits_b, 0, 2)) {
+        goto done;
+    }
+
+    for (head = 0; head < cfg.n_heads; ++head) {
+        for (position = 0; position < 3; ++position) {
+            double sum = 0.0;
+            row = head * 3 + position;
+            for (key = 0; key < 3; ++key) {
+                const f32 probability = workspace.layers[0].attention_probs.data[
+                    (size_t)row * 3u + (size_t)key];
+                if ((key > position && probability != 0.0f) || probability < 0.0f) {
+                    goto done;
+                }
+                sum += (double)probability;
+            }
+            if (fabs(sum - 1.0) > 1e-6) goto done;
+        }
+    }
+
+    model.blocks[0].w_q.data[2] += 0.5f;
+    if (ml_transformer_forward(&model, tokens_a, 3u, 1, 3, logits_b,
+                               &workspace) != ML_STATUS_OK ||
+        memcmp(baseline_q, workspace.layers[0].q.data,
+               6u * sizeof(f32)) != 0) {
+        goto done;
+    }
+    for (row = 6; row < 12; ++row) {
+        if (baseline_q[row] != workspace.layers[0].q.data[row]) changed = 1;
+    }
+    if (changed) result = ML_STATUS_OK;
+done:
+    mat_free(&logits_a);
+    mat_free(&logits_b);
+    ml_transformer_workspace_free(&workspace);
+    ml_transformer_free(&model);
+    return result;
+}
+
 static ml_status runtime_test_model_forward_rejects_invalid(void) {
-    const ml_transformer_config cfg = { 2, 3, 1, 2 };
+    const ml_transformer_config cfg = { 2, 3, 1, 2, 1 };
     const uint8_t tokens[2] = { 0u, 1u };
     ml_transformer model;
     ml_transformer_workspace workspace;
@@ -396,13 +509,15 @@ done:
 ml_status ml_run_transformer_model_forward_tests(void) {
     static const runtime_test_case cases[] = {
         { "model-forward-deterministic-and-causal", runtime_test_model_forward_deterministic_and_causal },
+        { "model-forward-multihead-partition-and-mask",
+          runtime_test_model_forward_multihead_partition_and_mask },
         { "model-forward-rejects-invalid", runtime_test_model_forward_rejects_invalid },
     };
     return runtime_run_cases("model forward", cases, sizeof(cases) / sizeof(cases[0]));
 }
 
 static ml_status runtime_test_gradient_lifecycle(void) {
-    const ml_transformer_config cfg = { 2, 3, 1, 2 };
+    const ml_transformer_config cfg = { 2, 3, 1, 2, 1 };
     ml_transformer model;
     ml_transformer_gradients gradients;
     ml_status result = ML_STATUS_ERROR;
@@ -476,14 +591,14 @@ static int runtime_gradient_probe_matches(const runtime_gradient_probe* probe,
 }
 
 static ml_status runtime_test_backward_numerical_all_parameter_classes(void) {
-    const ml_transformer_config cfg = { 2, 3, 1, 2 };
+    const ml_transformer_config cfg = { 2, 3, 1, 2, 2 };
     const uint8_t tokens[2] = { 5u, 5u };
     ml_transformer model;
     ml_transformer_gradients gradients;
     ml_transformer_workspace workspace;
     mat_t logits = mat_alloc(2, ML_TRANSFORMER_VOCAB_SIZE);
     mat_t upstream = mat_alloc(2, ML_TRANSFORMER_VOCAB_SIZE);
-    runtime_gradient_probe probes[19];
+    runtime_gradient_probe probes[22];
     size_t probe_count = 0u;
     size_t i;
     ml_status result = ML_STATUS_ERROR;
@@ -517,9 +632,17 @@ static ml_status runtime_test_backward_numerical_all_parameter_classes(void) {
     ADD_PROBE("ln1_beta", &model.blocks[0].ln1_beta[0],
               &gradients.values.blocks[0].ln1_beta[0]);
     ADD_PROBE("w_q", &model.blocks[0].w_q.data[0], &gradients.values.blocks[0].w_q.data[0]);
+    ADD_PROBE("w_q_head_1", &model.blocks[0].w_q.data[1],
+              &gradients.values.blocks[0].w_q.data[1]);
     ADD_PROBE("w_k", &model.blocks[0].w_k.data[0], &gradients.values.blocks[0].w_k.data[0]);
+    ADD_PROBE("w_k_head_1", &model.blocks[0].w_k.data[1],
+              &gradients.values.blocks[0].w_k.data[1]);
     ADD_PROBE("w_v", &model.blocks[0].w_v.data[0], &gradients.values.blocks[0].w_v.data[0]);
+    ADD_PROBE("w_v_head_1", &model.blocks[0].w_v.data[1],
+              &gradients.values.blocks[0].w_v.data[1]);
     ADD_PROBE("w_o", &model.blocks[0].w_o.data[0], &gradients.values.blocks[0].w_o.data[0]);
+    ADD_PROBE("w_o_head_1", &model.blocks[0].w_o.data[2],
+              &gradients.values.blocks[0].w_o.data[2]);
     ADD_PROBE("ln2_gamma", &model.blocks[0].ln2_gamma[0],
               &gradients.values.blocks[0].ln2_gamma[0]);
     ADD_PROBE("ln2_beta", &model.blocks[0].ln2_beta[0],
@@ -551,7 +674,7 @@ done:
 }
 
 static ml_status runtime_test_backward_preserves_residual_gradient(void) {
-    const ml_transformer_config cfg = { 2, 3, 1, 2 };
+    const ml_transformer_config cfg = { 2, 3, 1, 2, 1 };
     const uint8_t tokens[2] = { 3u, 4u };
     ml_transformer model;
     ml_transformer_gradients gradients;
@@ -603,7 +726,7 @@ ml_status ml_run_transformer_backward_tests(void) {
 }
 
 static ml_status runtime_test_transformer_optimizers(void) {
-    const ml_transformer_config cfg = { 2, 3, 1, 2 };
+    const ml_transformer_config cfg = { 2, 3, 1, 2, 1 };
     ml_transformer model;
     ml_transformer_gradients gradients;
     ml_transformer_adam_state adam;
@@ -630,6 +753,90 @@ static ml_status runtime_test_transformer_optimizers(void) {
         ml_transformer_apply_adam(&model, &gradients, &adam, 0.1f,
                                   1.0f, 0.999f, 1e-8f) !=
             ML_STATUS_INVALID_ARGUMENT) goto done;
+    result = ML_STATUS_OK;
+done:
+    ml_transformer_adam_free(&adam);
+    ml_transformer_gradients_free(&gradients);
+    ml_transformer_free(&model);
+    return result;
+}
+
+static ml_status runtime_test_optimizer_reaches_all_layers_and_heads(void) {
+    const ml_transformer_config cfg = { 4, 6, 2, 2, 2 };
+    ml_transformer model;
+    ml_transformer_gradients gradients;
+    ml_transformer_adam_state adam;
+    f32 before[2][2][4];
+    int layer;
+    int head;
+    int projection;
+    ml_status result = ML_STATUS_ERROR;
+
+    ml_transformer_set_empty(&model);
+    ml_transformer_gradients_set_empty(&gradients);
+    ml_transformer_adam_set_empty(&adam);
+    if (ml_transformer_init(&model, &cfg, 13u) != ML_STATUS_OK ||
+        ml_transformer_gradients_init(&gradients, &cfg) != ML_STATUS_OK ||
+        ml_transformer_adam_init(&adam, &cfg) != ML_STATUS_OK) goto done;
+
+    for (layer = 0; layer < cfg.n_layers; ++layer) {
+        for (head = 0; head < cfg.n_heads; ++head) {
+            ml_transformer_block* block = &model.blocks[layer];
+            ml_transformer_block* gradient = &gradients.values.blocks[layer];
+            mat_t* parameters[4] = {
+                &block->w_q, &block->w_k, &block->w_v, &block->w_o
+            };
+            mat_t* derivatives[4] = {
+                &gradient->w_q, &gradient->w_k, &gradient->w_v, &gradient->w_o
+            };
+            const size_t index = (size_t)(head * (cfg.d_model / cfg.n_heads));
+            for (projection = 0; projection < 4; ++projection) {
+                derivatives[projection]->data[index] =
+                    (f32)((layer + 1) * (head + 1) * (projection + 1)) * 0.125f;
+                before[layer][head][projection] = parameters[projection]->data[index];
+            }
+        }
+    }
+    if (ml_transformer_apply_sgd(&model, &gradients, 0.01f) != ML_STATUS_OK) goto done;
+    for (layer = 0; layer < cfg.n_layers; ++layer) {
+        for (head = 0; head < cfg.n_heads; ++head) {
+            ml_transformer_block* block = &model.blocks[layer];
+            ml_transformer_block* gradient = &gradients.values.blocks[layer];
+            mat_t* parameters[4] = {
+                &block->w_q, &block->w_k, &block->w_v, &block->w_o
+            };
+            mat_t* derivatives[4] = {
+                &gradient->w_q, &gradient->w_k, &gradient->w_v, &gradient->w_o
+            };
+            const size_t index = (size_t)(head * (cfg.d_model / cfg.n_heads));
+            for (projection = 0; projection < 4; ++projection) {
+                const double expected = (double)before[layer][head][projection] -
+                                        0.01 * derivatives[projection]->data[index];
+                if (fabs((double)parameters[projection]->data[index] - expected) > 1e-6) {
+                    goto done;
+                }
+                before[layer][head][projection] = parameters[projection]->data[index];
+            }
+        }
+    }
+    if (ml_transformer_apply_adam(&model, &gradients, &adam, 0.01f,
+                                  0.9f, 0.999f, 1e-8f) != ML_STATUS_OK ||
+        adam.step != 1u) goto done;
+    for (layer = 0; layer < cfg.n_layers; ++layer) {
+        for (head = 0; head < cfg.n_heads; ++head) {
+            ml_transformer_block* block = &model.blocks[layer];
+            mat_t* parameters[4] = {
+                &block->w_q, &block->w_k, &block->w_v, &block->w_o
+            };
+            const size_t index = (size_t)(head * (cfg.d_model / cfg.n_heads));
+            for (projection = 0; projection < 4; ++projection) {
+                if (fabs((double)parameters[projection]->data[index] -
+                         ((double)before[layer][head][projection] - 0.01)) > 1e-5) {
+                    goto done;
+                }
+            }
+        }
+    }
     result = ML_STATUS_OK;
 done:
     ml_transformer_adam_free(&adam);
@@ -683,7 +890,8 @@ static ml_status runtime_test_transformer_training_reduces_loss(void) {
     config.seed = 123u;
     config.steps = 120;
     config.batch = 4;
-    config.n_layers = 1;
+    config.n_layers = 2;
+    config.n_heads = 2;
     config.d_model = 4;
     config.d_ff = 8;
     config.max_seq_len = 4;
@@ -771,6 +979,8 @@ done:
 ml_status ml_run_transformer_training_tests(void) {
     static const runtime_test_case cases[] = {
         { "optimizers", runtime_test_transformer_optimizers },
+        { "optimizer-reaches-all-layers-and-heads",
+          runtime_test_optimizer_reaches_all_layers_and_heads },
         { "context-lifecycle", runtime_test_transformer_training_context_lifecycle },
         { "training-reduces-loss", runtime_test_transformer_training_reduces_loss },
     };
@@ -814,6 +1024,13 @@ static void runtime_store_u32_le(unsigned char* output, uint32_t value) {
     output[1] = (unsigned char)(value >> 8u);
     output[2] = (unsigned char)(value >> 16u);
     output[3] = (unsigned char)(value >> 24u);
+}
+
+static void runtime_store_u64_le(unsigned char* output, uint64_t value) {
+    size_t i;
+    for (i = 0u; i < 8u; ++i) {
+        output[i] = (unsigned char)(value >> (i * 8u));
+    }
 }
 
 static int runtime_read_complete_file(const char* path,
@@ -898,6 +1115,7 @@ static ml_status runtime_test_checkpoint_roundtrip(void) {
     config.d_model = 2;
     config.d_ff = 4;
     config.max_seq_len = 2;
+    config.n_heads = 2;
     config.optimizer = ML_CLI_OPTIMIZER_SGD;
     ml_transformer_train_context_set_empty(&context);
     ml_transformer_set_empty(&loaded);
@@ -916,7 +1134,8 @@ static ml_status runtime_test_checkpoint_roundtrip(void) {
         context.completed_steps != 12u ||
         memcmp(&context.train_rng, &saved_rng, sizeof(saved_rng)) != 0 ||
         ml_transformer_checkpoint_load_model(&loaded, path) != ML_STATUS_OK ||
-        loaded.token_embedding.data[0] != saved_value) goto done;
+        loaded.token_embedding.data[0] != saved_value ||
+        loaded.config.n_heads != 2) goto done;
     malformed.param_count = 1u;
     if (ml_transformer_checkpoint_load_model(&malformed, path) == ML_STATUS_OK ||
         malformed.param_count != 1u) goto done;
@@ -955,6 +1174,7 @@ static ml_status runtime_test_checkpoint_exact_resume(void) {
     config.d_model = 3;
     config.d_ff = 6;
     config.max_seq_len = 3;
+    config.n_heads = 3;
     config.lr = 0.01;
     config.eval_every = 2;
     config.save_every = 0;
@@ -996,6 +1216,90 @@ done:
     return result;
 }
 
+static ml_status runtime_test_checkpoint_v2_migrates_one_head(void) {
+    const char* data = "ml_transformer_v2_pattern.bin";
+    const char* path = "ml_transformer_v2.tezt";
+    ml_cli_config config;
+    ml_transformer_train_context context;
+    ml_transformer loaded;
+    ml_transformer_workspace source_workspace;
+    ml_transformer_workspace loaded_workspace;
+    const uint8_t tokens[2] = { 17u, 23u };
+    mat_t source_logits = mat_alloc(2, ML_TRANSFORMER_VOCAB_SIZE);
+    mat_t loaded_logits = mat_alloc(2, ML_TRANSFORMER_VOCAB_SIZE);
+    unsigned char* v3_data = NULL;
+    unsigned char* v2_data = NULL;
+    size_t v3_size = 0u;
+    size_t v2_size;
+    ml_status load_status;
+    ml_status result = ML_STATUS_ERROR;
+
+    ml_cli_config_set_defaults(&config);
+    config.mode = ML_CLI_MODE_TRAIN;
+    config.arch = ML_CLI_ARCH_TRANSFORMER;
+    config.data_path = data;
+    config.ckpt_path = NULL;
+    config.seed = 41u;
+    config.steps = 1;
+    config.batch = 1;
+    config.n_layers = 2;
+    config.d_model = 2;
+    config.d_ff = 4;
+    config.max_seq_len = 2;
+    config.n_heads = 1;
+    config.optimizer = ML_CLI_OPTIMIZER_ADAM;
+    ml_transformer_train_context_set_empty(&context);
+    ml_transformer_set_empty(&loaded);
+    ml_transformer_workspace_set_empty(&source_workspace);
+    ml_transformer_workspace_set_empty(&loaded_workspace);
+    if (source_logits.data == NULL || loaded_logits.data == NULL ||
+        !runtime_write_pattern_file(data) ||
+        ml_transformer_train_setup(&context, &config) != ML_STATUS_OK ||
+        ml_transformer_checkpoint_save(&context, &config, path) != ML_STATUS_OK ||
+        !runtime_read_complete_file(path, &v3_data, &v3_size) || v3_size <= 36u) {
+        goto done;
+    }
+
+    /* v2 has the same payload except that it has no n_heads field. */
+    v2_size = v3_size - 4u;
+    v2_data = (unsigned char*)malloc(v2_size);
+    if (v2_data == NULL) goto done;
+    memcpy(v2_data, v3_data, 32u);
+    memcpy(v2_data + 32u, v3_data + 36u, v3_size - 36u);
+    runtime_store_u32_le(v2_data + 4u, ML_TRANSFORMER_CHECKPOINT_LEGACY_VERSION);
+    runtime_store_u64_le(v2_data + 8u, (uint64_t)(v2_size - 20u));
+    if (!runtime_rechecksum_tezt(v2_data, v2_size) ||
+        !runtime_write_complete_file(path, v2_data, v2_size)) goto done;
+    load_status = ml_transformer_checkpoint_load_model(&loaded, path);
+    if (load_status != ML_STATUS_OK || loaded.config.n_heads != 1 ||
+        loaded.param_count != context.model.param_count ||
+        ml_transformer_workspace_init(&source_workspace, &context.model.config,
+                                      1, 2) != ML_STATUS_OK ||
+        ml_transformer_workspace_init(&loaded_workspace, &loaded.config,
+                                      1, 2) != ML_STATUS_OK ||
+        ml_transformer_forward(&context.model, tokens, 2u, 1, 2,
+                               source_logits, &source_workspace) != ML_STATUS_OK ||
+        ml_transformer_forward(&loaded, tokens, 2u, 1, 2,
+                               loaded_logits, &loaded_workspace) != ML_STATUS_OK ||
+        memcmp(source_logits.data, loaded_logits.data,
+               2u * ML_TRANSFORMER_VOCAB_SIZE * sizeof(f32)) != 0) {
+        goto done;
+    }
+    result = ML_STATUS_OK;
+done:
+    free(v2_data);
+    free(v3_data);
+    mat_free(&source_logits);
+    mat_free(&loaded_logits);
+    ml_transformer_workspace_free(&source_workspace);
+    ml_transformer_workspace_free(&loaded_workspace);
+    ml_transformer_free(&loaded);
+    ml_transformer_train_context_free(&context);
+    (void)remove(data);
+    (void)remove(path);
+    return result;
+}
+
 static ml_status runtime_test_checkpoint_rejects_wrong_and_trailing(void) {
     const char* data = "ml_transformer_checkpoint_pattern.bin";
     const char* path = "ml_transformer_checkpoint_bad.tezt";
@@ -1019,6 +1323,7 @@ static ml_status runtime_test_checkpoint_rejects_wrong_and_trailing(void) {
     config.data_path = data; config.ckpt_path = NULL; config.seed = 9u;
     config.steps = 1; config.batch = 1; config.n_layers = 1;
     config.d_model = 2; config.d_ff = 4; config.max_seq_len = 2;
+    config.n_heads = 2;
     config.optimizer = ML_CLI_OPTIMIZER_ADAM;
     ml_transformer_train_context_set_empty(&context);
     ml_transformer_set_empty(&model);
@@ -1032,7 +1337,8 @@ static ml_status runtime_test_checkpoint_rejects_wrong_and_trailing(void) {
         fseek(file, 0L, SEEK_END) != 0 || (file_size = ftell(file)) < 20L ||
         fclose(file) != 0) goto done;
     if (memcmp(header, "TEZT", 4u) != 0 ||
-        header[4] != 2u || header[5] != 0u || header[6] != 0u || header[7] != 0u ||
+        header[4] != (unsigned char)ML_TRANSFORMER_CHECKPOINT_VERSION ||
+        header[5] != 0u || header[6] != 0u || header[7] != 0u ||
         ((uint64_t)header[8] | ((uint64_t)header[9] << 8u) |
          ((uint64_t)header[10] << 16u) | ((uint64_t)header[11] << 24u) |
          ((uint64_t)header[12] << 32u) | ((uint64_t)header[13] << 40u) |
@@ -1043,7 +1349,7 @@ static ml_status runtime_test_checkpoint_rejects_wrong_and_trailing(void) {
     before_value = before_pointer[0];
     before_steps = context.completed_steps;
     offsets[0] = 20u;            /* protected dimension metadata */
-    offsets[1] = 16u + 148u;     /* first serialized model value */
+    offsets[1] = 16u + 152u;     /* first serialized model value */
     offsets[2] = (size_t)file_size - 5u; /* final optimizer payload byte */
     for (i = 0u; i < sizeof(offsets) / sizeof(offsets[0]); ++i) {
         int byte;
@@ -1062,7 +1368,7 @@ static ml_status runtime_test_checkpoint_rejects_wrong_and_trailing(void) {
     /* Valid checksums cannot make malicious dimensions or non-finite state safe. */
     if (ml_transformer_checkpoint_save(&context, &config, path) != ML_STATUS_OK ||
         !runtime_read_complete_file(path, &file_data, &file_data_size) ||
-        file_data_size < 16u + 148u + 4u) goto done;
+        file_data_size < 16u + 152u + 4u) goto done;
     runtime_store_u32_le(file_data + 20u,
                          (uint32_t)ML_TRANSFORMER_CHECKPOINT_MAX_D_MODEL + 1u);
     if (!runtime_rechecksum_tezt(file_data, file_data_size) ||
@@ -1072,7 +1378,15 @@ static ml_status runtime_test_checkpoint_rejects_wrong_and_trailing(void) {
 
     if (ml_transformer_checkpoint_save(&context, &config, path) != ML_STATUS_OK ||
         !runtime_read_complete_file(path, &file_data, &file_data_size)) goto done;
-    runtime_store_u32_le(file_data + 16u + 148u, UINT32_C(0x7FC00000));
+    runtime_store_u32_le(file_data + 32u, 3u);
+    if (!runtime_rechecksum_tezt(file_data, file_data_size) ||
+        !runtime_write_complete_file(path, file_data, file_data_size) ||
+        ml_transformer_checkpoint_load(&context, &config, path) == ML_STATUS_OK) goto done;
+    free(file_data); file_data = NULL;
+
+    if (ml_transformer_checkpoint_save(&context, &config, path) != ML_STATUS_OK ||
+        !runtime_read_complete_file(path, &file_data, &file_data_size)) goto done;
+    runtime_store_u32_le(file_data + 16u + 152u, UINT32_C(0x7FC00000));
     if (!runtime_rechecksum_tezt(file_data, file_data_size) ||
         !runtime_write_complete_file(path, file_data, file_data_size) ||
         ml_transformer_checkpoint_load(&context, &config, path) == ML_STATUS_OK) goto done;
@@ -1131,7 +1445,7 @@ static ml_status runtime_test_checkpoint_rejects_wrong_and_trailing(void) {
     /* An oversized declared payload is rejected before model allocation. */
     memset(header, 0, sizeof(header));
     memcpy(header, "TEZT", 4u);
-    header[4] = 2u;
+    header[4] = (unsigned char)ML_TRANSFORMER_CHECKPOINT_VERSION;
     runtime_store_u32_le(header + 8u,
                          (uint32_t)ML_TRANSFORMER_CHECKPOINT_MAX_FILE_BYTES);
     file = fopen(path, "wb");
@@ -1182,6 +1496,7 @@ static ml_status runtime_test_checkpoint_fault_injection(void) {
     config.d_model = 2;
     config.d_ff = 4;
     config.max_seq_len = 2;
+    config.n_heads = 2;
     config.optimizer = ML_CLI_OPTIMIZER_ADAM;
     ml_transformer_train_context_set_empty(&context);
     if (!runtime_write_pattern_file(data) ||
@@ -1229,6 +1544,8 @@ ml_status ml_run_transformer_checkpoint_tests(void) {
     static const runtime_test_case cases[] = {
         { "checkpoint-roundtrip", runtime_test_checkpoint_roundtrip },
         { "checkpoint-exact-resume", runtime_test_checkpoint_exact_resume },
+        { "checkpoint-v2-migrates-one-head",
+          runtime_test_checkpoint_v2_migrates_one_head },
         { "checkpoint-rejects-wrong-and-trailing",
           runtime_test_checkpoint_rejects_wrong_and_trailing },
         { "checkpoint-fault-injection", runtime_test_checkpoint_fault_injection },
@@ -1239,6 +1556,8 @@ ml_status ml_run_transformer_checkpoint_tests(void) {
 ml_status ml_run_transformer_checkpoint_roundtrip_tests(void) {
     static const runtime_test_case cases[] = {
         { "checkpoint-roundtrip", runtime_test_checkpoint_roundtrip },
+        { "checkpoint-v2-migrates-one-head",
+          runtime_test_checkpoint_v2_migrates_one_head },
     };
     return runtime_run_cases("checkpoint roundtrip", cases,
                              sizeof(cases) / sizeof(cases[0]));
@@ -1281,6 +1600,148 @@ static int runtime_last_logit_argmax(ml_transformer* model,
     }
     *out_token = best;
     return 1;
+}
+
+static ml_status runtime_test_kv_cache_equivalence_and_reset(void) {
+    const ml_transformer_config cfg = { 4, 7, 2, 4, 2 };
+    const uint8_t tokens[4] = { 11u, 19u, 23u, 29u };
+    const uint8_t rolled_tokens[4] = { 19u, 23u, 29u, 31u };
+    ml_transformer model;
+    ml_transformer other_model;
+    ml_transformer_kv_cache cache;
+    ml_transformer_kv_cache failing_cache;
+    ml_transformer_kv_cache empty_cache;
+    runtime_allocator_tracker tracker = { 0u, 0u, 0u };
+    ml_transformer_allocator allocator;
+    f32 cached_values[ML_TRANSFORMER_VOCAB_SIZE];
+    f32 unchanged_values[ML_TRANSFORMER_VOCAB_SIZE];
+    mat_t cached_logits = { cached_values, 1, ML_TRANSFORMER_VOCAB_SIZE };
+    size_t length;
+    const char* failure_stage = "initialization";
+    ml_status result = ML_STATUS_ERROR;
+
+    memset(unchanged_values, 0xA5, sizeof(unchanged_values));
+    ml_transformer_set_empty(&model);
+    ml_transformer_set_empty(&other_model);
+    ml_transformer_kv_cache_set_empty(&cache);
+    ml_transformer_kv_cache_set_empty(&failing_cache);
+    ml_transformer_kv_cache_set_empty(&empty_cache);
+    allocator.calloc_fn = runtime_test_calloc;
+    allocator.free_fn = runtime_test_free;
+    allocator.ctx = &tracker;
+    if (ml_transformer_init(&model, &cfg, 73u) != ML_STATUS_OK ||
+        ml_transformer_init(&other_model, &cfg, 74u) != ML_STATUS_OK ||
+        ml_transformer_kv_cache_init_with_allocator(&failing_cache, &model,
+                                                    &allocator) != ML_STATUS_ERROR ||
+        memcmp(&failing_cache, &empty_cache, sizeof(failing_cache)) != 0 ||
+        tracker.live != 0u ||
+        ml_transformer_kv_cache_init(&cache, &model) != ML_STATUS_OK ||
+        !ml_transformer_kv_cache_is_valid(&cache, &model) || cache.length != 0u) {
+        goto done;
+    }
+    failure_stage = "cached versus full logits";
+    for (length = 1u; length <= 4u; ++length) {
+        ml_transformer_workspace workspace;
+        mat_t full_logits = mat_alloc((int)length, ML_TRANSFORMER_VOCAB_SIZE);
+        const f32* final_full;
+
+        ml_transformer_workspace_set_empty(&workspace);
+        if (full_logits.data == NULL ||
+            ml_transformer_kv_cache_append(&cache, &model, tokens[length - 1u],
+                                           cached_logits) != ML_STATUS_OK ||
+            cache.length != length ||
+            ml_transformer_workspace_init(&workspace, &cfg, 1,
+                                          (int)length) != ML_STATUS_OK ||
+            ml_transformer_forward(&model, tokens, length, 1, (int)length,
+                                   full_logits, &workspace) != ML_STATUS_OK) {
+            mat_free(&full_logits);
+            ml_transformer_workspace_free(&workspace);
+            goto done;
+        }
+        final_full = full_logits.data +
+                     (length - 1u) * ML_TRANSFORMER_VOCAB_SIZE;
+        if (memcmp(cached_values, final_full,
+                   ML_TRANSFORMER_VOCAB_SIZE * sizeof(f32)) != 0) {
+            double maximum_difference = 0.0;
+            size_t token_index;
+            for (token_index = 0u; token_index < ML_TRANSFORMER_VOCAB_SIZE;
+                 ++token_index) {
+                const double difference = fabs((double)cached_values[token_index] -
+                                               (double)final_full[token_index]);
+                if (difference > maximum_difference) maximum_difference = difference;
+            }
+            fprintf(stderr, "kv cache mismatch length=%zu max-difference=%.9g\n",
+                    length, maximum_difference);
+            mat_free(&full_logits);
+            ml_transformer_workspace_free(&workspace);
+            goto done;
+        }
+        mat_free(&full_logits);
+        ml_transformer_workspace_free(&workspace);
+    }
+
+    failure_stage = "full-cache rejection and reset";
+    memcpy(cached_values, unchanged_values, sizeof(cached_values));
+    if (ml_transformer_kv_cache_append(&cache, &model, 31u,
+                                       cached_logits) == ML_STATUS_OK ||
+        cache.length != 4u ||
+        memcmp(cached_values, unchanged_values, sizeof(cached_values)) != 0 ||
+        ml_transformer_kv_cache_reset(&cache, &other_model) == ML_STATUS_OK ||
+        cache.length != 4u) {
+        goto done;
+    }
+    model.blocks[0].w_q.data[0] += 0.03125f;
+    if (ml_transformer_kv_cache_reset(&cache, &model) != ML_STATUS_OK) goto done;
+    for (length = 0u; length < 4u; ++length) {
+        if (ml_transformer_kv_cache_append(&cache, &model, rolled_tokens[length],
+                                           cached_logits) != ML_STATUS_OK) goto done;
+    }
+    {
+        ml_transformer_workspace workspace;
+        mat_t full_logits = mat_alloc(4, ML_TRANSFORMER_VOCAB_SIZE);
+        ml_transformer_workspace_set_empty(&workspace);
+        if (full_logits.data == NULL ||
+            ml_transformer_workspace_init(&workspace, &cfg, 1, 4) != ML_STATUS_OK ||
+            ml_transformer_forward(&model, rolled_tokens, 4u, 1, 4,
+                                   full_logits, &workspace) != ML_STATUS_OK ||
+            memcmp(cached_values,
+                   full_logits.data + 3u * ML_TRANSFORMER_VOCAB_SIZE,
+                   ML_TRANSFORMER_VOCAB_SIZE * sizeof(f32)) != 0) {
+            mat_free(&full_logits);
+            ml_transformer_workspace_free(&workspace);
+            goto done;
+        }
+        mat_free(&full_logits);
+        ml_transformer_workspace_free(&workspace);
+    }
+    if (ml_transformer_kv_cache_reset(&cache, &model) != ML_STATUS_OK ||
+        ml_transformer_kv_cache_append(&cache, &model, tokens[0],
+                                       cached_logits) != ML_STATUS_OK ||
+        cache.length != 1u) goto done;
+    {
+        mat_t overlapping_logits = {
+            cache.storage, 1, ML_TRANSFORMER_VOCAB_SIZE
+        };
+        mat_t model_overlapping_logits = {
+            model.token_embedding.data, 1, ML_TRANSFORMER_VOCAB_SIZE
+        };
+        if (ml_transformer_kv_cache_append(&cache, &model, tokens[1],
+                                           overlapping_logits) == ML_STATUS_OK ||
+            ml_transformer_kv_cache_append(&cache, &model, tokens[1],
+                                           model_overlapping_logits) == ML_STATUS_OK ||
+            cache.length != 1u) {
+            goto done;
+        }
+    }
+    result = ML_STATUS_OK;
+done:
+    if (result != ML_STATUS_OK) {
+        fprintf(stderr, "kv cache failure stage: %s\n", failure_stage);
+    }
+    ml_transformer_kv_cache_free(&cache);
+    ml_transformer_free(&other_model);
+    ml_transformer_free(&model);
+    return result;
 }
 
 static ml_status runtime_test_transformer_inference(void) {
@@ -1384,7 +1845,7 @@ static ml_status runtime_test_transformer_inference(void) {
     if (ml_transformer_generate(&config, second, sizeof(second), &second_count) != ML_STATUS_OK ||
         memcmp(first, second, sizeof(first)) != 0) goto done;
     {
-        ml_transformer_infer_stats stats = { 99u, 98u };
+        ml_transformer_infer_stats stats = { 99u, 98u, 97u, 96u, 95u };
         size_t unchanged_count = 777u;
         size_t byte;
 
@@ -1396,17 +1857,37 @@ static ml_status runtime_test_transformer_inference(void) {
                 &config, (const uint8_t*)config.prompt, strlen(config.prompt),
                 first, sizeof(first), &first_count, &stats) != ML_STATUS_OK ||
             first_count != sizeof(first) || stats.workspace_initializations != 1u ||
-            stats.workspace_reuses != sizeof(first) - 1u) goto done;
+            stats.workspace_reuses != sizeof(first) - 1u ||
+            stats.cache_resets != sizeof(first) - 1u ||
+            stats.cache_prefill_tokens != sizeof(first) * 4u ||
+            stats.cache_incremental_tokens != 0u) goto done;
+
+        config.prompt = "a";
+        config.steps = 6;
+        if (ml_transformer_generate_bytes_with_stats(
+                &config, (const uint8_t*)config.prompt, strlen(config.prompt),
+                first, sizeof(first), &first_count, &stats) != ML_STATUS_OK ||
+            first_count != 6u || stats.workspace_initializations != 1u ||
+            stats.workspace_reuses != 5u || stats.cache_resets != 2u ||
+            stats.cache_prefill_tokens != 9u ||
+            stats.cache_incremental_tokens != 3u) goto done;
 
         memset(second, 0x5A, sizeof(second));
         stats.workspace_initializations = 99u;
         stats.workspace_reuses = 98u;
+        stats.cache_resets = 97u;
+        stats.cache_prefill_tokens = 96u;
+        stats.cache_incremental_tokens = 95u;
+        config.prompt = "5abc";
+        config.steps = 12;
         config.ckpt_path = "ml_transformer_missing_checkpoint.tezt";
         if (ml_transformer_generate_bytes_with_stats(
                 &config, (const uint8_t*)config.prompt, strlen(config.prompt),
                 second, sizeof(second), &unchanged_count, &stats) == ML_STATUS_OK ||
             unchanged_count != 777u || stats.workspace_initializations != 99u ||
-            stats.workspace_reuses != 98u) goto done;
+            stats.workspace_reuses != 98u || stats.cache_resets != 97u ||
+            stats.cache_prefill_tokens != 96u ||
+            stats.cache_incremental_tokens != 95u) goto done;
         for (byte = 0u; byte < sizeof(second); ++byte) {
             if (second[byte] != 0x5Au) goto done;
         }
@@ -1450,6 +1931,8 @@ done:
 
 ml_status ml_run_transformer_inference_tests(void) {
     static const runtime_test_case cases[] = {
+        { "kv-cache-equivalence-and-reset",
+          runtime_test_kv_cache_equivalence_and_reset },
         { "autoregressive-inference", runtime_test_transformer_inference },
     };
     return runtime_run_cases("inference", cases, sizeof(cases) / sizeof(cases[0]));

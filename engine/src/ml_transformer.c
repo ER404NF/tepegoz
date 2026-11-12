@@ -1,6 +1,7 @@
 #include "ml_transformer.h"
 
 #include <float.h>
+#include <limits.h>
 #include <math.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -48,23 +49,23 @@ void ml_transformer_set_empty(ml_transformer* model) {
         return;
     }
 
-    model->config.d_model = 0;
-    model->config.d_ff = 0;
-    model->config.n_layers = 0;
-    model->config.max_seq_len = 0;
-    model->param_count = 0u;
+    memset(model, 0, sizeof(*model));
+}
 
-    model->allocator.calloc_fn = NULL;
-    model->allocator.free_fn = NULL;
-    model->allocator.ctx = NULL;
+ml_status ml_transformer_config_head_dim(const ml_transformer_config* config,
+                                         int* out_head_dim) {
+    int head_dim;
 
-    ml_transformer_mat_set_empty(&model->token_embedding);
-    ml_transformer_mat_set_empty(&model->pos_embedding);
-    model->blocks = NULL;
-    model->ln_f_gamma = NULL;
-    model->ln_f_beta = NULL;
-    ml_transformer_mat_set_empty(&model->w_out);
-    model->b_out = NULL;
+    if (config == NULL || out_head_dim == NULL || config->d_model <= 0 ||
+        config->d_ff <= 0 || config->n_layers <= 0 ||
+        config->max_seq_len <= 0 || config->n_heads <= 0 ||
+        config->d_model % config->n_heads != 0) {
+        return ML_STATUS_INVALID_ARGUMENT;
+    }
+
+    head_dim = config->d_model / config->n_heads;
+    *out_head_dim = head_dim;
+    return ML_STATUS_OK;
 }
 
 /* Parameters in one block, summed group by group (see ml_transformer.h). */
@@ -95,15 +96,16 @@ ml_status ml_transformer_config_param_count(const ml_transformer_config* config,
     size_t block;
     size_t all_blocks;
     size_t total = 0u;
+    int head_dim;
 
     if (config == NULL || out_count == NULL) {
         return ML_STATUS_INVALID_ARGUMENT;
     }
 
-    if (config->d_model <= 0 || config->d_ff <= 0 ||
-        config->n_layers <= 0 || config->max_seq_len <= 0) {
+    if (ml_transformer_config_head_dim(config, &head_dim) != ML_STATUS_OK) {
         return ML_STATUS_INVALID_ARGUMENT;
     }
+    (void)head_dim;
 
     d = (size_t)config->d_model;
     f = (size_t)config->d_ff;
@@ -556,7 +558,7 @@ ml_status ml_transformer_init_with_allocator(ml_transformer* model,
                                              const ml_transformer_config* config,
                                              uint32_t seed,
                                              const ml_transformer_allocator* allocator) {
-    ml_transformer_config cfg = { 0, 0, 0, 0 };
+    ml_transformer_config cfg = { 0, 0, 0, 0, 0 };
     ml_transformer_allocator alloc = { NULL, NULL, NULL };
     int have_config = 0;
     size_t count;
@@ -685,8 +687,11 @@ void ml_transformer_workspace_set_empty(ml_transformer_workspace* workspace) {
 static int ml_transformer_workspace_shape_is_valid(const ml_transformer_config* config,
                                                    int batch_size,
                                                    int sequence_length) {
-    return config != NULL && config->d_model > 0 && config->d_ff > 0 &&
-           config->n_layers > 0 && config->max_seq_len > 0 && batch_size > 0 &&
+    int head_dim;
+
+    return config != NULL &&
+           ml_transformer_config_head_dim(config, &head_dim) == ML_STATUS_OK &&
+           head_dim > 0 && batch_size > 0 &&
            sequence_length > 0 && sequence_length <= config->max_seq_len;
 }
 
@@ -695,6 +700,8 @@ ml_status ml_transformer_workspace_element_count(const ml_transformer_config* co
                                                  int sequence_length,
                                                  size_t* out_count) {
     size_t rows;
+    size_t head_rows;
+    size_t attention_width;
     size_t per_layer_width;
     size_t per_layer;
     size_t all_layers;
@@ -704,7 +711,11 @@ ml_status ml_transformer_workspace_element_count(const ml_transformer_config* co
 
     if (out_count == NULL ||
         !ml_transformer_workspace_shape_is_valid(config, batch_size, sequence_length) ||
-        !ml_transformer_checked_mul((size_t)batch_size, (size_t)sequence_length, &rows)) {
+        !ml_transformer_checked_mul((size_t)batch_size, (size_t)sequence_length, &rows) ||
+        !ml_transformer_checked_mul(rows, (size_t)config->n_heads, &head_rows) ||
+        !ml_transformer_checked_mul((size_t)config->n_heads,
+                                    (size_t)sequence_length, &attention_width) ||
+        rows > (size_t)INT_MAX || head_rows > (size_t)INT_MAX) {
         return ML_STATUS_INVALID_ARGUMENT;
     }
 
@@ -712,7 +723,7 @@ ml_status ml_transformer_workspace_element_count(const ml_transformer_config* co
      * batch-separated attention-probability matrix. */
     if (!ml_transformer_checked_mul(11u, (size_t)config->d_model, &per_layer_width) ||
         !ml_transformer_acc_product(&per_layer_width, 2u, (size_t)config->d_ff) ||
-        !ml_transformer_checked_add(per_layer_width, (size_t)sequence_length,
+        !ml_transformer_checked_add(per_layer_width, attention_width,
                                     &per_layer_width) ||
         !ml_transformer_checked_mul(rows, per_layer_width, &per_layer) ||
         !ml_transformer_checked_mul((size_t)config->n_layers, per_layer, &all_layers)) {
@@ -726,7 +737,7 @@ ml_status ml_transformer_workspace_element_count(const ml_transformer_config* co
                                     &shared_width) ||
         !ml_transformer_acc_product(&shared_width, 6u, (size_t)config->d_model) ||
         !ml_transformer_acc_product(&shared_width, 2u, (size_t)config->d_ff) ||
-        !ml_transformer_acc_product(&shared_width, 2u, (size_t)sequence_length) ||
+        !ml_transformer_acc_product(&shared_width, 2u, attention_width) ||
         !ml_transformer_checked_mul(rows, shared_width, &shared) ||
         !ml_transformer_checked_add(all_layers, shared, &total)) {
         return ML_STATUS_INVALID_ARGUMENT;
@@ -769,7 +780,9 @@ static mat_t ml_transformer_workspace_take(f32** cursor, int rows, int cols) {
 
 static void ml_transformer_workspace_bind(ml_transformer_workspace* workspace) {
     const int rows = workspace->batch_size * workspace->sequence_length;
+    const int head_rows = rows * workspace->config.n_heads;
     const int d = workspace->config.d_model;
+    const int head_dim = d / workspace->config.n_heads;
     const int f = workspace->config.d_ff;
     const int s = workspace->sequence_length;
     f32* cursor = workspace->storage;
@@ -780,11 +793,11 @@ static void ml_transformer_workspace_bind(ml_transformer_workspace* workspace) {
 
         layer->input = ml_transformer_workspace_take(&cursor, rows, d);
         layer->ln1 = ml_transformer_workspace_take(&cursor, rows, d);
-        layer->q = ml_transformer_workspace_take(&cursor, rows, d);
-        layer->k = ml_transformer_workspace_take(&cursor, rows, d);
-        layer->v = ml_transformer_workspace_take(&cursor, rows, d);
-        layer->attention_probs = ml_transformer_workspace_take(&cursor, rows, s);
-        layer->attention_output = ml_transformer_workspace_take(&cursor, rows, d);
+        layer->q = ml_transformer_workspace_take(&cursor, head_rows, head_dim);
+        layer->k = ml_transformer_workspace_take(&cursor, head_rows, head_dim);
+        layer->v = ml_transformer_workspace_take(&cursor, head_rows, head_dim);
+        layer->attention_probs = ml_transformer_workspace_take(&cursor, head_rows, s);
+        layer->attention_output = ml_transformer_workspace_take(&cursor, head_rows, head_dim);
         layer->projected_attention = ml_transformer_workspace_take(&cursor, rows, d);
         layer->residual1 = ml_transformer_workspace_take(&cursor, rows, d);
         layer->ln2 = ml_transformer_workspace_take(&cursor, rows, d);
@@ -805,8 +818,8 @@ static void ml_transformer_workspace_bind(ml_transformer_workspace* workspace) {
     workspace->scratch_v = ml_transformer_workspace_take(&cursor, rows, d);
     workspace->scratch_ff_a = ml_transformer_workspace_take(&cursor, rows, f);
     workspace->scratch_ff_b = ml_transformer_workspace_take(&cursor, rows, f);
-    workspace->scratch_attention_a = ml_transformer_workspace_take(&cursor, rows, s);
-    workspace->scratch_attention_b = ml_transformer_workspace_take(&cursor, rows, s);
+    workspace->scratch_attention_a = ml_transformer_workspace_take(&cursor, head_rows, s);
+    workspace->scratch_attention_b = ml_transformer_workspace_take(&cursor, head_rows, s);
 }
 
 ml_status ml_transformer_workspace_init_with_allocator(
@@ -815,7 +828,7 @@ ml_status ml_transformer_workspace_init_with_allocator(
     int batch_size,
     int sequence_length,
     const ml_transformer_allocator* allocator) {
-    ml_transformer_config copied = { 0, 0, 0, 0 };
+    ml_transformer_config copied = { 0, 0, 0, 0, 0 };
     ml_transformer_allocator copied_allocator = { NULL, NULL, NULL };
     size_t count;
     size_t layer_bytes;
@@ -887,6 +900,8 @@ int ml_transformer_workspace_is_valid(const ml_transformer_workspace* workspace)
     size_t storage_bytes;
     f32* cursor;
     int rows;
+    int head_rows;
+    int head_dim;
     int i;
 
     if (workspace == NULL || workspace->layers == NULL || workspace->storage == NULL ||
@@ -912,6 +927,8 @@ int ml_transformer_workspace_is_valid(const ml_transformer_workspace* workspace)
     }
 
     rows = workspace->batch_size * workspace->sequence_length;
+    head_rows = rows * workspace->config.n_heads;
+    head_dim = workspace->config.d_model / workspace->config.n_heads;
     cursor = workspace->storage;
     for (i = 0; i < workspace->config.n_layers; ++i) {
         const ml_transformer_layer_workspace* layer = &workspace->layers[i];
@@ -921,11 +938,11 @@ int ml_transformer_workspace_is_valid(const ml_transformer_workspace* workspace)
 
         if (!ml_transformer_workspace_view_matches(layer->input, &cursor, rows, d) ||
             !ml_transformer_workspace_view_matches(layer->ln1, &cursor, rows, d) ||
-            !ml_transformer_workspace_view_matches(layer->q, &cursor, rows, d) ||
-            !ml_transformer_workspace_view_matches(layer->k, &cursor, rows, d) ||
-            !ml_transformer_workspace_view_matches(layer->v, &cursor, rows, d) ||
-            !ml_transformer_workspace_view_matches(layer->attention_probs, &cursor, rows, s) ||
-            !ml_transformer_workspace_view_matches(layer->attention_output, &cursor, rows, d) ||
+            !ml_transformer_workspace_view_matches(layer->q, &cursor, head_rows, head_dim) ||
+            !ml_transformer_workspace_view_matches(layer->k, &cursor, head_rows, head_dim) ||
+            !ml_transformer_workspace_view_matches(layer->v, &cursor, head_rows, head_dim) ||
+            !ml_transformer_workspace_view_matches(layer->attention_probs, &cursor, head_rows, s) ||
+            !ml_transformer_workspace_view_matches(layer->attention_output, &cursor, head_rows, head_dim) ||
             !ml_transformer_workspace_view_matches(layer->projected_attention, &cursor, rows, d) ||
             !ml_transformer_workspace_view_matches(layer->residual1, &cursor, rows, d) ||
             !ml_transformer_workspace_view_matches(layer->ln2, &cursor, rows, d) ||
@@ -957,9 +974,9 @@ int ml_transformer_workspace_is_valid(const ml_transformer_workspace* workspace)
                                                  workspace->config.d_ff) &&
            ml_transformer_workspace_view_matches(workspace->scratch_ff_b, &cursor, rows,
                                                  workspace->config.d_ff) &&
-           ml_transformer_workspace_view_matches(workspace->scratch_attention_a, &cursor, rows,
+           ml_transformer_workspace_view_matches(workspace->scratch_attention_a, &cursor, head_rows,
                                                  workspace->sequence_length) &&
-           ml_transformer_workspace_view_matches(workspace->scratch_attention_b, &cursor, rows,
+           ml_transformer_workspace_view_matches(workspace->scratch_attention_b, &cursor, head_rows,
                                                  workspace->sequence_length) &&
            cursor == workspace->storage + expected;
 }
@@ -999,6 +1016,104 @@ static int ml_transformer_mat_overlap(mat_t a, mat_t b) {
                                          ml_transformer_mat_elements(a) * sizeof(f32),
                                          b.data,
                                          ml_transformer_mat_elements(b) * sizeof(f32));
+}
+
+static int ml_transformer_head_layout(mat_t packed,
+                                      mat_t head_major,
+                                      int batch_size,
+                                      int sequence_length,
+                                      int n_heads,
+                                      int* out_head_dim) {
+    size_t packed_rows;
+    size_t head_rows;
+    int head_dim;
+
+    if (out_head_dim == NULL || batch_size <= 0 || sequence_length <= 0 ||
+        n_heads <= 0 || packed.cols <= 0 || packed.cols % n_heads != 0 ||
+        !ml_transformer_checked_mul((size_t)batch_size,
+                                    (size_t)sequence_length, &packed_rows) ||
+        !ml_transformer_checked_mul(packed_rows, (size_t)n_heads, &head_rows) ||
+        packed_rows > (size_t)INT_MAX || head_rows > (size_t)INT_MAX) {
+        return 0;
+    }
+
+    head_dim = packed.cols / n_heads;
+    if (!ml_transformer_mat_shape(packed, (int)packed_rows, packed.cols) ||
+        !ml_transformer_mat_shape(head_major, (int)head_rows, head_dim) ||
+        ml_transformer_mat_overlap(packed, head_major)) {
+        return 0;
+    }
+
+    *out_head_dim = head_dim;
+    return 1;
+}
+
+ml_status ml_transformer_split_heads(mat_t head_major,
+                                     mat_t packed,
+                                     int batch_size,
+                                     int sequence_length,
+                                     int n_heads) {
+    int head_dim;
+    int batch;
+    int head;
+    int position;
+    int channel;
+
+    if (!ml_transformer_head_layout(packed, head_major, batch_size,
+                                    sequence_length, n_heads, &head_dim)) {
+        return ML_STATUS_INVALID_ARGUMENT;
+    }
+
+    for (batch = 0; batch < batch_size; ++batch) {
+        for (head = 0; head < n_heads; ++head) {
+            for (position = 0; position < sequence_length; ++position) {
+                const f32* source = packed.data +
+                    (size_t)(batch * sequence_length + position) * (size_t)packed.cols +
+                    (size_t)head * (size_t)head_dim;
+                f32* destination = head_major.data +
+                    (size_t)((batch * n_heads + head) * sequence_length + position) *
+                        (size_t)head_dim;
+                for (channel = 0; channel < head_dim; ++channel) {
+                    destination[channel] = source[channel];
+                }
+            }
+        }
+    }
+    return ML_STATUS_OK;
+}
+
+ml_status ml_transformer_merge_heads(mat_t packed,
+                                     mat_t head_major,
+                                     int batch_size,
+                                     int sequence_length,
+                                     int n_heads) {
+    int head_dim;
+    int batch;
+    int head;
+    int position;
+    int channel;
+
+    if (!ml_transformer_head_layout(packed, head_major, batch_size,
+                                    sequence_length, n_heads, &head_dim)) {
+        return ML_STATUS_INVALID_ARGUMENT;
+    }
+
+    for (batch = 0; batch < batch_size; ++batch) {
+        for (head = 0; head < n_heads; ++head) {
+            for (position = 0; position < sequence_length; ++position) {
+                f32* destination = packed.data +
+                    (size_t)(batch * sequence_length + position) * (size_t)packed.cols +
+                    (size_t)head * (size_t)head_dim;
+                const f32* source = head_major.data +
+                    (size_t)((batch * n_heads + head) * sequence_length + position) *
+                        (size_t)head_dim;
+                for (channel = 0; channel < head_dim; ++channel) {
+                    destination[channel] = source[channel];
+                }
+            }
+        }
+    }
+    return ML_STATUS_OK;
 }
 
 static ml_status ml_transformer_add(mat_t output, mat_t a, mat_t b) {
@@ -1092,10 +1207,12 @@ static ml_status ml_transformer_layernorm_forward(mat_t output,
 static ml_status ml_transformer_attention_forward(
     ml_transformer_layer_workspace* layer,
     int batch_size,
-    int sequence_length) {
-    const int d = layer->q.cols;
-    const double scale = 1.0 / sqrt((double)d);
+    int sequence_length,
+    int n_heads) {
+    const int head_dim = layer->q.cols;
+    const double scale = 1.0 / sqrt((double)head_dim);
     int b;
+    int h;
     int i;
     int j;
     int c;
@@ -1106,52 +1223,59 @@ static ml_status ml_transformer_attention_forward(
         return ML_STATUS_INVALID_STATE;
     }
     for (b = 0; b < batch_size; ++b) {
-        for (i = 0; i < sequence_length; ++i) {
-            f32* probabilities = layer->attention_probs.data +
-                                 (size_t)(b * sequence_length + i) *
-                                     (size_t)sequence_length;
-            double max_score = -INFINITY;
-            double sum = 0.0;
+        for (h = 0; h < n_heads; ++h) {
+            const int head_base = (b * n_heads + h) * sequence_length;
+            for (i = 0; i < sequence_length; ++i) {
+                const int row = head_base + i;
+                f32* probabilities = layer->attention_probs.data +
+                                     (size_t)row * (size_t)sequence_length;
+                double max_score = -INFINITY;
+                double sum = 0.0;
 
-            for (j = 0; j < sequence_length; ++j) {
-                if (j > i) {
-                    probabilities[j] = -INFINITY;
-                } else {
-                    double dot = 0.0;
-                    const f32* q = layer->q.data +
-                                   (size_t)(b * sequence_length + i) * (size_t)d;
-                    const f32* k = layer->k.data +
-                                   (size_t)(b * sequence_length + j) * (size_t)d;
-                    for (c = 0; c < d; ++c) dot += (double)q[c] * (double)k[c];
-                    dot *= scale;
-                    if (!isfinite(dot) || fabs(dot) > (double)FLT_MAX) {
+                for (j = 0; j < sequence_length; ++j) {
+                    if (j > i) {
+                        probabilities[j] = -INFINITY;
+                    } else {
+                        double dot = 0.0;
+                        const f32* q = layer->q.data +
+                                       (size_t)row * (size_t)head_dim;
+                        const f32* k = layer->k.data +
+                                       (size_t)(head_base + j) * (size_t)head_dim;
+                        for (c = 0; c < head_dim; ++c) {
+                            dot += (double)q[c] * (double)k[c];
+                        }
+                        dot *= scale;
+                        if (!isfinite(dot) || fabs(dot) > (double)FLT_MAX) {
+                            return ML_STATUS_INVALID_STATE;
+                        }
+                        probabilities[j] = (f32)dot;
+                        if (dot > max_score) max_score = dot;
+                    }
+                }
+                for (j = 0; j <= i; ++j) {
+                    const double value = exp((double)probabilities[j] - max_score);
+                    probabilities[j] = (f32)value;
+                    sum += value;
+                }
+                if (!(sum > 0.0) || !isfinite(sum)) return ML_STATUS_INVALID_STATE;
+                for (j = 0; j <= i; ++j) {
+                    probabilities[j] = (f32)((double)probabilities[j] / sum);
+                }
+                for (j = i + 1; j < sequence_length; ++j) probabilities[j] = 0.0f;
+
+                for (c = 0; c < head_dim; ++c) {
+                    double value = 0.0;
+                    for (j = 0; j <= i; ++j) {
+                        const f32* v = layer->v.data +
+                                       (size_t)(head_base + j) * (size_t)head_dim;
+                        value += (double)probabilities[j] * (double)v[c];
+                    }
+                    if (!isfinite(value) || fabs(value) > (double)FLT_MAX) {
                         return ML_STATUS_INVALID_STATE;
                     }
-                    probabilities[j] = (f32)dot;
-                    if (dot > max_score) max_score = dot;
+                    layer->attention_output.data[
+                        (size_t)row * (size_t)head_dim + (size_t)c] = (f32)value;
                 }
-            }
-            for (j = 0; j <= i; ++j) {
-                const double value = exp((double)probabilities[j] - max_score);
-                probabilities[j] = (f32)value;
-                sum += value;
-            }
-            if (!(sum > 0.0) || !isfinite(sum)) return ML_STATUS_INVALID_STATE;
-            for (j = 0; j <= i; ++j) probabilities[j] = (f32)((double)probabilities[j] / sum);
-            for (j = i + 1; j < sequence_length; ++j) probabilities[j] = 0.0f;
-
-            for (c = 0; c < d; ++c) {
-                double value = 0.0;
-                for (j = 0; j <= i; ++j) {
-                    const f32* v = layer->v.data +
-                                   (size_t)(b * sequence_length + j) * (size_t)d;
-                    value += (double)probabilities[j] * (double)v[c];
-                }
-                if (!isfinite(value) || fabs(value) > (double)FLT_MAX) {
-                    return ML_STATUS_INVALID_STATE;
-                }
-                layer->attention_output.data[
-                    (size_t)(b * sequence_length + i) * (size_t)d + (size_t)c] = (f32)value;
             }
         }
     }
@@ -1190,15 +1314,48 @@ ml_status ml_transformer_block_forward(const ml_transformer* model,
         status = ml_transformer_layernorm_forward(layer->ln1, layer->input,
                                                   block->ln1_gamma, block->ln1_beta);
     }
-    if (status == ML_STATUS_OK) status = mat_matmul(layer->q, layer->ln1, block->w_q);
-    if (status == ML_STATUS_OK) status = mat_matmul(layer->k, layer->ln1, block->w_k);
-    if (status == ML_STATUS_OK) status = mat_matmul(layer->v, layer->ln1, block->w_v);
     if (status == ML_STATUS_OK) {
-        status = ml_transformer_attention_forward(layer, workspace->batch_size,
-                                                  workspace->sequence_length);
+        status = mat_matmul(workspace->scratch_hidden_a, layer->ln1, block->w_q);
     }
     if (status == ML_STATUS_OK) {
-        status = mat_matmul(layer->projected_attention, layer->attention_output, block->w_o);
+        status = ml_transformer_split_heads(layer->q, workspace->scratch_hidden_a,
+                                            workspace->batch_size,
+                                            workspace->sequence_length,
+                                            model->config.n_heads);
+    }
+    if (status == ML_STATUS_OK) {
+        status = mat_matmul(workspace->scratch_hidden_a, layer->ln1, block->w_k);
+    }
+    if (status == ML_STATUS_OK) {
+        status = ml_transformer_split_heads(layer->k, workspace->scratch_hidden_a,
+                                            workspace->batch_size,
+                                            workspace->sequence_length,
+                                            model->config.n_heads);
+    }
+    if (status == ML_STATUS_OK) {
+        status = mat_matmul(workspace->scratch_hidden_a, layer->ln1, block->w_v);
+    }
+    if (status == ML_STATUS_OK) {
+        status = ml_transformer_split_heads(layer->v, workspace->scratch_hidden_a,
+                                            workspace->batch_size,
+                                            workspace->sequence_length,
+                                            model->config.n_heads);
+    }
+    if (status == ML_STATUS_OK) {
+        status = ml_transformer_attention_forward(layer, workspace->batch_size,
+                                                  workspace->sequence_length,
+                                                  model->config.n_heads);
+    }
+    if (status == ML_STATUS_OK) {
+        status = ml_transformer_merge_heads(workspace->scratch_hidden_a,
+                                            layer->attention_output,
+                                            workspace->batch_size,
+                                            workspace->sequence_length,
+                                            model->config.n_heads);
+    }
+    if (status == ML_STATUS_OK) {
+        status = mat_matmul(layer->projected_attention,
+                            workspace->scratch_hidden_a, block->w_o);
     }
     if (status == ML_STATUS_OK) {
         status = ml_transformer_add(layer->residual1, layer->input,
@@ -1472,8 +1629,11 @@ static ml_status ml_transformer_attention_backward(
     const int batch = workspace->batch_size;
     const int sequence = workspace->sequence_length;
     const int d = workspace->config.d_model;
-    const double scale = 1.0 / sqrt((double)d);
+    const int n_heads = workspace->config.n_heads;
+    const int head_dim = d / n_heads;
+    const double scale = 1.0 / sqrt((double)head_dim);
     int b;
+    int h;
     int i;
     int j;
     int c;
@@ -1484,41 +1644,57 @@ static ml_status ml_transformer_attention_backward(
     mat_zero(workspace->scratch_attention_a);
     mat_zero(workspace->scratch_attention_b);
     for (b = 0; b < batch; ++b) {
-        for (i = 0; i < sequence; ++i) {
-            const int row = b * sequence + i;
-            const f32* probabilities = layer->attention_probs.data +
-                                       (size_t)row * (size_t)sequence;
-            const f32* drow = dout.data + (size_t)row * (size_t)d;
-            double softmax_dot = 0.0;
+        for (h = 0; h < n_heads; ++h) {
+            const int head_base = (b * n_heads + h) * sequence;
+            for (i = 0; i < sequence; ++i) {
+                const int packed_row = b * sequence + i;
+                const int head_row = head_base + i;
+                const f32* probabilities = layer->attention_probs.data +
+                                           (size_t)head_row * (size_t)sequence;
+                const f32* drow = dout.data + (size_t)packed_row * (size_t)d +
+                                  (size_t)h * (size_t)head_dim;
+                double softmax_dot = 0.0;
 
-            for (j = 0; j <= i; ++j) {
-                const int key_row = b * sequence + j;
-                const f32* value = layer->v.data + (size_t)key_row * (size_t)d;
-                f32* dvalue = workspace->scratch_v.data + (size_t)key_row * (size_t)d;
-                double da = 0.0;
-                for (c = 0; c < d; ++c) {
-                    da += (double)drow[c] * (double)value[c];
-                    dvalue[c] += probabilities[j] * drow[c];
+                for (j = 0; j <= i; ++j) {
+                    const int packed_key_row = b * sequence + j;
+                    const int head_key_row = head_base + j;
+                    const f32* value = layer->v.data +
+                                       (size_t)head_key_row * (size_t)head_dim;
+                    f32* dvalue = workspace->scratch_v.data +
+                                  (size_t)packed_key_row * (size_t)d +
+                                  (size_t)h * (size_t)head_dim;
+                    double da = 0.0;
+                    for (c = 0; c < head_dim; ++c) {
+                        da += (double)drow[c] * (double)value[c];
+                        dvalue[c] += probabilities[j] * drow[c];
+                    }
+                    workspace->scratch_attention_a.data[
+                        (size_t)head_row * (size_t)sequence + (size_t)j] = (f32)da;
+                    softmax_dot += (double)probabilities[j] * da;
                 }
-                workspace->scratch_attention_a.data[(size_t)row * (size_t)sequence +
-                                                    (size_t)j] = (f32)da;
-                softmax_dot += (double)probabilities[j] * da;
-            }
-            for (j = 0; j <= i; ++j) {
-                const int key_row = b * sequence + j;
-                const double ds = (double)probabilities[j] *
-                                  ((double)workspace->scratch_attention_a.data[
-                                       (size_t)row * (size_t)sequence + (size_t)j] -
-                                   softmax_dot) * scale;
-                f32* dq = workspace->scratch_q.data + (size_t)row * (size_t)d;
-                f32* dk = workspace->scratch_k.data + (size_t)key_row * (size_t)d;
-                const f32* q = layer->q.data + (size_t)row * (size_t)d;
-                const f32* k = layer->k.data + (size_t)key_row * (size_t)d;
-                workspace->scratch_attention_b.data[
-                    (size_t)row * (size_t)sequence + (size_t)j] = (f32)ds;
-                for (c = 0; c < d; ++c) {
-                    dq[c] += (f32)(ds * (double)k[c]);
-                    dk[c] += (f32)(ds * (double)q[c]);
+                for (j = 0; j <= i; ++j) {
+                    const int packed_key_row = b * sequence + j;
+                    const int head_key_row = head_base + j;
+                    const double ds = (double)probabilities[j] *
+                                      ((double)workspace->scratch_attention_a.data[
+                                           (size_t)head_row * (size_t)sequence + (size_t)j] -
+                                       softmax_dot) * scale;
+                    f32* dq = workspace->scratch_q.data +
+                              (size_t)packed_row * (size_t)d +
+                              (size_t)h * (size_t)head_dim;
+                    f32* dk = workspace->scratch_k.data +
+                              (size_t)packed_key_row * (size_t)d +
+                              (size_t)h * (size_t)head_dim;
+                    const f32* q = layer->q.data +
+                                   (size_t)head_row * (size_t)head_dim;
+                    const f32* k = layer->k.data +
+                                   (size_t)head_key_row * (size_t)head_dim;
+                    workspace->scratch_attention_b.data[
+                        (size_t)head_row * (size_t)sequence + (size_t)j] = (f32)ds;
+                    for (c = 0; c < head_dim; ++c) {
+                        dq[c] += (f32)(ds * (double)k[c]);
+                        dk[c] += (f32)(ds * (double)q[c]);
+                    }
                 }
             }
         }
@@ -1621,9 +1797,15 @@ ml_status ml_transformer_backward(const ml_transformer* model,
             return ML_STATUS_INVALID_STATE;
         }
 
+        status = ml_transformer_merge_heads(workspace->scratch_hidden_a,
+                                            layer->attention_output,
+                                            workspace->batch_size,
+                                            workspace->sequence_length,
+                                            model->config.n_heads);
+        if (status != ML_STATUS_OK) return status;
         status = ml_transformer_linear_backward(workspace->scratch_hidden_c, gb->w_o,
-                                                layer->attention_output, block->w_o,
-                                                workspace->scratch_hidden_b);
+                                                 workspace->scratch_hidden_a, block->w_o,
+                                                 workspace->scratch_hidden_b);
         if (status != ML_STATUS_OK) return status;
         status = ml_transformer_attention_backward(layer, workspace->scratch_hidden_c,
                                                    workspace);

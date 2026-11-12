@@ -21,6 +21,7 @@ static int transformer_is_empty_for_test(const ml_transformer* t) {
     return t != NULL &&
            t->config.d_model == 0 && t->config.d_ff == 0 &&
            t->config.n_layers == 0 && t->config.max_seq_len == 0 &&
+           t->config.n_heads == 0 &&
            t->param_count == 0u &&
            t->allocator.calloc_fn == NULL && t->allocator.free_fn == NULL &&
            t->allocator.ctx == NULL &&
@@ -36,17 +37,21 @@ static int transformer_is_empty_for_test(const ml_transformer* t) {
 
 static ml_status transformer_test_set_empty_resets_every_field(void) {
     ml_transformer t;
+    ml_transformer zero;
 
     /* Garbage first: set_empty must overwrite every field, not rely on zeroed input. */
     memset(&t, 0xAB, sizeof(t));
+    memset(&zero, 0, sizeof(zero));
     ml_transformer_set_empty(&t);
-    if (!transformer_is_empty_for_test(&t)) {
+    if (!transformer_is_empty_for_test(&t) || memcmp(&t, &zero, sizeof(t)) != 0) {
         return ML_STATUS_ERROR;
     }
 
     /* Idempotent: a second call leaves the same empty state. */
     ml_transformer_set_empty(&t);
-    return transformer_is_empty_for_test(&t) ? ML_STATUS_OK : ML_STATUS_ERROR;
+    return transformer_is_empty_for_test(&t) && memcmp(&t, &zero, sizeof(t)) == 0
+               ? ML_STATUS_OK
+               : ML_STATUS_ERROR;
 }
 
 static ml_status transformer_test_set_empty_null_is_noop(void) {
@@ -75,15 +80,15 @@ typedef struct {
  * The six count-check configurations. count/bytes were computed by hand from
  * P = (514+S)d + 256 + N(4d^2 + 5d + F(2d+1)) before any code existed
  * (docs/TR3_EXECUTION_PLAN.md); bytes = 4 * count.
- * Field order: d_model, d_ff, n_layers, max_seq_len.
+ * Field order: d_model, d_ff, n_layers, max_seq_len, n_heads.
  */
 static const transformer_count_case k_count_cases[] = {
-    { { 1, 4, 1, 1 }, 792u, 3168u },
-    { { 2, 8, 1, 4 }, 1358u, 5432u },
-    { { 4, 16, 2, 8 }, 2800u, 11200u },
-    { { 8, 32, 3, 16 }, 7016u, 28064u },
-    { { 16, 64, 2, 32 }, 15424u, 61696u },
-    { { 32, 128, 4, 64 }, 69056u, 276224u },
+    { { 1, 4, 1, 1, 1 }, 792u, 3168u },
+    { { 2, 8, 1, 4, 1 }, 1358u, 5432u },
+    { { 4, 16, 2, 8, 1 }, 2800u, 11200u },
+    { { 8, 32, 3, 16, 1 }, 7016u, 28064u },
+    { { 16, 64, 2, 32, 1 }, 15424u, 61696u },
+    { { 32, 128, 4, 64, 1 }, 69056u, 276224u },
 };
 #define TR3_COUNT_CASES (sizeof(k_count_cases) / sizeof(k_count_cases[0]))
 
@@ -138,6 +143,7 @@ static ml_status transformer_test_count_formula_sweep(void) {
                     cfg.d_ff = ffs[b];
                     cfg.n_layers = layers[c];
                     cfg.max_seq_len = seqs[e];
+                    cfg.n_heads = 1;
                     if (ml_transformer_config_param_count(&cfg, &count) != ML_STATUS_OK ||
                         (unsigned long long)count != formula_count_for_test(&cfg)) {
                         return ML_STATUS_ERROR;
@@ -150,8 +156,108 @@ static ml_status transformer_test_count_formula_sweep(void) {
     return ML_STATUS_OK;
 }
 
+static ml_status transformer_test_config_head_dim(void) {
+    ml_transformer_config config = { 12, 16, 2, 8, 3 };
+    int head_dim = -17;
+
+    if (ml_transformer_config_head_dim(&config, &head_dim) != ML_STATUS_OK ||
+        head_dim != 4 ||
+        ml_transformer_config_head_dim(NULL, &head_dim) != ML_STATUS_INVALID_ARGUMENT ||
+        ml_transformer_config_head_dim(&config, NULL) != ML_STATUS_INVALID_ARGUMENT) {
+        return ML_STATUS_ERROR;
+    }
+
+    config.n_heads = 0;
+    if (ml_transformer_config_head_dim(&config, &head_dim) != ML_STATUS_INVALID_ARGUMENT ||
+        head_dim != 4) {
+        return ML_STATUS_ERROR;
+    }
+    config.n_heads = -1;
+    if (ml_transformer_config_head_dim(&config, &head_dim) != ML_STATUS_INVALID_ARGUMENT ||
+        head_dim != 4) {
+        return ML_STATUS_ERROR;
+    }
+    config.n_heads = 5;
+    if (ml_transformer_config_head_dim(&config, &head_dim) != ML_STATUS_INVALID_ARGUMENT ||
+        head_dim != 4) {
+        return ML_STATUS_ERROR;
+    }
+    config.n_heads = 24;
+    return ml_transformer_config_head_dim(&config, &head_dim) == ML_STATUS_INVALID_ARGUMENT &&
+                   head_dim == 4
+               ? ML_STATUS_OK
+               : ML_STATUS_ERROR;
+}
+
+static ml_status transformer_test_split_merge_heads_known_answer(void) {
+    static const f32 expected_split[16] = {
+        0.0f, 1.0f, 4.0f, 5.0f,
+        2.0f, 3.0f, 6.0f, 7.0f,
+        8.0f, 9.0f, 12.0f, 13.0f,
+        10.0f, 11.0f, 14.0f, 15.0f
+    };
+    mat_t packed = mat_alloc(4, 4);
+    mat_t head_major = mat_alloc(8, 2);
+    mat_t merged = mat_alloc(4, 4);
+    ml_status result = ML_STATUS_ERROR;
+    size_t i;
+
+    if (packed.data == NULL || head_major.data == NULL || merged.data == NULL) goto done;
+    for (i = 0u; i < 16u; ++i) packed.data[i] = (f32)i;
+    if (ml_transformer_split_heads(head_major, packed, 2, 2, 2) != ML_STATUS_OK ||
+        memcmp(head_major.data, expected_split, sizeof(expected_split)) != 0 ||
+        ml_transformer_merge_heads(merged, head_major, 2, 2, 2) != ML_STATUS_OK ||
+        memcmp(merged.data, packed.data, 16u * sizeof(f32)) != 0) {
+        goto done;
+    }
+    result = ML_STATUS_OK;
+done:
+    mat_free(&packed);
+    mat_free(&head_major);
+    mat_free(&merged);
+    return result;
+}
+
+static int transformer_all_equal(const f32* values, size_t count, f32 expected) {
+    size_t i;
+    for (i = 0u; i < count; ++i) {
+        if (values[i] != expected) return 0;
+    }
+    return 1;
+}
+
+static ml_status transformer_test_split_merge_heads_reject_invalid(void) {
+    f32 packed_values[8] = { 0.0f, 1.0f, 2.0f, 3.0f,
+                             4.0f, 5.0f, 6.0f, 7.0f };
+    f32 output_values[8];
+    mat_t packed = { packed_values, 2, 4 };
+    mat_t head_major = { output_values, 4, 2 };
+    mat_t wrong_shape = { output_values, 2, 4 };
+    mat_t overlapping = { packed_values, 4, 2 };
+    mat_t overflow_packed = { packed_values, 1, 4 };
+    mat_t overflow_heads = { output_values, 1, 4 };
+
+    mat_fill(head_major, 19.0f);
+    if (ml_transformer_split_heads(head_major, packed, 1, 2, 0) !=
+            ML_STATUS_INVALID_ARGUMENT ||
+        ml_transformer_split_heads(head_major, packed, 1, 2, 3) !=
+            ML_STATUS_INVALID_ARGUMENT ||
+        ml_transformer_split_heads(wrong_shape, packed, 1, 2, 2) !=
+            ML_STATUS_INVALID_ARGUMENT ||
+        ml_transformer_split_heads(overlapping, packed, 1, 2, 2) !=
+            ML_STATUS_INVALID_ARGUMENT ||
+        ml_transformer_split_heads(overflow_heads, overflow_packed,
+                                   INT_MAX, 2, 1) != ML_STATUS_INVALID_ARGUMENT ||
+        ml_transformer_merge_heads(packed, wrong_shape, 1, 2, 2) !=
+            ML_STATUS_INVALID_ARGUMENT ||
+        !transformer_all_equal(output_values, 8u, 19.0f)) {
+        return ML_STATUS_ERROR;
+    }
+    return ML_STATUS_OK;
+}
+
 static ml_status transformer_test_count_rejects_invalid_arguments(void) {
-    const ml_transformer_config good = { 4, 16, 2, 8 };
+    const ml_transformer_config good = { 4, 16, 2, 8, 1 };
     ml_transformer_config bad;
     size_t count = TR3_SIZE_SENTINEL;
     size_t bytes = TR3_SIZE_SENTINEL;
@@ -166,15 +272,16 @@ static ml_status transformer_test_count_rejects_invalid_arguments(void) {
         return ML_STATUS_ERROR;
     }
 
-    /* Each of the four dimensions, set to zero and to a negative value. */
-    for (field = 0; field < 4; ++field) {
+    /* Each of the five dimensions, set to zero and to a negative value. */
+    for (field = 0; field < 5; ++field) {
         for (value = 0; value < 2; ++value) {
             bad = good;
             switch (field) {
             case 0: bad.d_model = bad_values[value]; break;
             case 1: bad.d_ff = bad_values[value]; break;
             case 2: bad.n_layers = bad_values[value]; break;
-            default: bad.max_seq_len = bad_values[value]; break;
+            case 3: bad.max_seq_len = bad_values[value]; break;
+            default: bad.n_heads = bad_values[value]; break;
             }
 
             if (ml_transformer_config_param_count(&bad, &count) != ML_STATUS_INVALID_ARGUMENT ||
@@ -199,6 +306,7 @@ static ml_status transformer_test_count_overflow_is_rejected(void) {
     cfg.d_ff = INT_MAX;
     cfg.n_layers = INT_MAX;
     cfg.max_seq_len = INT_MAX;
+    cfg.n_heads = 1;
     if (ml_transformer_config_param_count(&cfg, &count) != ML_STATUS_INVALID_ARGUMENT ||
         ml_transformer_config_param_bytes(&cfg, &bytes) != ML_STATUS_INVALID_ARGUMENT) {
         return ML_STATUS_ERROR;
@@ -210,6 +318,7 @@ static ml_status transformer_test_count_overflow_is_rejected(void) {
     cfg.d_ff = 1;
     cfg.n_layers = 3;
     cfg.max_seq_len = 1;
+    cfg.n_heads = 1;
     if (ml_transformer_config_param_count(&cfg, &count) != ML_STATUS_INVALID_ARGUMENT) {
         return ML_STATUS_ERROR;
     }
@@ -230,6 +339,7 @@ static ml_status transformer_test_bytes_overflow_when_count_fits(void) {
     cfg.d_ff = 1;
     cfg.n_layers = 1;
     cfg.max_seq_len = 1;
+    cfg.n_heads = 1;
 
     if (ml_transformer_config_param_count(&cfg, &count) != ML_STATUS_OK ||
         count <= SIZE_MAX / sizeof(f32) ||
@@ -251,7 +361,7 @@ static ml_status transformer_test_bytes_overflow_when_count_fits(void) {
  * Configurations that land exactly on the overflow-helper boundaries, found by
  * solving the count formula (a scratch search outside the repository). Both are
  * pure arithmetic through the public API, so they need no allocation.
- * Field order: d_model, d_ff, n_layers, max_seq_len.
+ * Field order: d_model, d_ff, n_layers, max_seq_len, n_heads.
  *
  * k_count_equals_size_max: count == SIZE_MAX exactly, so the final
  *   checked_add(total, 256) must accept a sum equal to SIZE_MAX.
@@ -259,8 +369,10 @@ static ml_status transformer_test_bytes_overflow_when_count_fits(void) {
  *   checked_mul(count, 4) is called with 4 == SIZE_MAX / count and must accept
  *   a product that still fits.
  */
-static const ml_transformer_config k_count_equals_size_max = { 2147450880, 65279, 1, 131069 };
-static const ml_transformer_config k_bytes_window = { 1000000000, 1, 1, 1 };
+static const ml_transformer_config k_count_equals_size_max = {
+    2147450880, 65279, 1, 131069, 1
+};
+static const ml_transformer_config k_bytes_window = { 1000000000, 1, 1, 1, 1 };
 #define TR3_WINDOW_COUNT 4000000522000000257ULL
 #define TR3_WINDOW_BYTES 16000002088000001028ULL
 #endif
@@ -502,6 +614,7 @@ static int shapes_are_exact(const ml_transformer* t, const ml_transformer_config
 
     if (t->config.d_model != d || t->config.d_ff != f ||
         t->config.n_layers != c->n_layers || t->config.max_seq_len != c->max_seq_len ||
+        t->config.n_heads != c->n_heads ||
         t->blocks == NULL ||
         !mat_shape_is(&t->token_embedding, 256, d) ||
         !mat_shape_is(&t->pos_embedding, c->max_seq_len, d) ||
@@ -701,7 +814,7 @@ static ml_status transformer_test_init_is_deterministic(void) {
 }
 
 static ml_status transformer_test_init_seed_changes_every_large_matrix(void) {
-    const ml_transformer_config cfg = { 16, 64, 2, 32 };
+    const ml_transformer_config cfg = { 16, 64, 2, 32, 1 };
     ml_transformer a;
     ml_transformer b;
     tr3_group ga[TR3_MAX_GROUPS];
@@ -830,7 +943,7 @@ static ml_status transformer_test_init_non_degenerate(void) {
 }
 
 static ml_status transformer_test_init_rejects_invalid_input(void) {
-    const ml_transformer_config good = { 4, 16, 2, 8 };
+    const ml_transformer_config good = { 4, 16, 2, 8, 1 };
     ml_transformer_config bad;
     ml_transformer t;
     tr3_tracker tracker;
@@ -854,14 +967,15 @@ static ml_status transformer_test_init_rejects_invalid_input(void) {
         return ML_STATUS_ERROR;
     }
 
-    for (field = 0; field < 4; ++field) {
+    for (field = 0; field < 5; ++field) {
         for (value = 0; value < 2; ++value) {
             bad = good;
             switch (field) {
             case 0: bad.d_model = bad_values[value]; break;
             case 1: bad.d_ff = bad_values[value]; break;
             case 2: bad.n_layers = bad_values[value]; break;
-            default: bad.max_seq_len = bad_values[value]; break;
+            case 3: bad.max_seq_len = bad_values[value]; break;
+            default: bad.n_heads = bad_values[value]; break;
             }
 
             memset(&t, 0xAB, sizeof(t));
@@ -911,7 +1025,7 @@ static ml_status transformer_test_init_rejects_invalid_input(void) {
 
 static ml_status transformer_test_init_config_may_alias_model(void) {
     ml_transformer t;
-    ml_transformer_config expected = { 2, 8, 1, 4 };
+    ml_transformer_config expected = { 2, 8, 1, 4, 1 };
 
     /* config points into the model being initialized: it must be copied before the reset. */
     ml_transformer_set_empty(&t);
@@ -927,7 +1041,9 @@ static ml_status transformer_test_init_config_may_alias_model(void) {
 }
 
 static ml_status transformer_test_init_partial_allocation_failure(void) {
-    static const ml_transformer_config configs[] = { { 1, 4, 1, 1 }, { 4, 16, 2, 8 } };
+    static const ml_transformer_config configs[] = {
+        { 1, 4, 1, 1, 1 }, { 4, 16, 2, 8, 1 }
+    };
     size_t c;
 
     for (c = 0; c < sizeof(configs) / sizeof(configs[0]); ++c) {
@@ -1026,7 +1142,7 @@ static ml_status transformer_test_is_valid_accepts_good_and_rejects_non_models(v
 }
 
 static ml_status transformer_test_is_valid_rejects_failed_init(void) {
-    const ml_transformer_config good = { 4, 16, 2, 8 };
+    const ml_transformer_config good = { 4, 16, 2, 8, 1 };
     tr3_tracker tracker;
     ml_transformer_allocator alloc;
     ml_transformer t;
@@ -1059,6 +1175,7 @@ static void c_count_zero(ml_transformer* t, tr3_float_undo* u) { (void)u; t->par
 static void c_d_model_up(ml_transformer* t, tr3_float_undo* u) { (void)u; t->config.d_model += 1; }
 static void c_n_layers_up(ml_transformer* t, tr3_float_undo* u) { (void)u; t->config.n_layers += 1; }
 static void c_n_layers_down(ml_transformer* t, tr3_float_undo* u) { (void)u; t->config.n_layers -= 1; }
+static void c_n_heads_invalid(ml_transformer* t, tr3_float_undo* u) { (void)u; t->config.n_heads = 3; }
 static void c_d_ff_zero(ml_transformer* t, tr3_float_undo* u) { (void)u; t->config.d_ff = 0; }
 static void c_token_cols(ml_transformer* t, tr3_float_undo* u) { (void)u; t->token_embedding.cols -= 1; }
 static void c_pos_rows(ml_transformer* t, tr3_float_undo* u) { (void)u; t->pos_embedding.rows += 1; }
@@ -1131,6 +1248,7 @@ static const tr3_corruption k_corruptions[] = {
     { "wrong d_model", c_d_model_up },
     { "n_layers too large", c_n_layers_up },
     { "n_layers too small", c_n_layers_down },
+    { "n_heads does not divide d_model", c_n_heads_invalid },
     { "d_ff zero", c_d_ff_zero },
     { "token embedding wrong cols", c_token_cols },
     { "positional embedding wrong rows", c_pos_rows },
@@ -1160,7 +1278,7 @@ static const tr3_corruption k_corruptions[] = {
 };
 
 static ml_status transformer_test_is_valid_rejects_every_corruption(void) {
-    const ml_transformer_config cfg = { 4, 16, 2, 8 };
+    const ml_transformer_config cfg = { 4, 16, 2, 8, 1 };
     size_t i;
 
     for (i = 0; i < sizeof(k_corruptions) / sizeof(k_corruptions[0]); ++i) {
@@ -1210,7 +1328,7 @@ static ml_status transformer_test_is_valid_rejects_every_corruption(void) {
 /* ---- Function 5: ml_transformer_free ---- */
 
 static ml_status transformer_test_free_releases_everything_and_is_idempotent(void) {
-    const ml_transformer_config cfg = { 8, 32, 3, 16 };
+    const ml_transformer_config cfg = { 8, 32, 3, 16, 1 };
     tr3_tracker tracker;
     ml_transformer_allocator alloc;
     ml_transformer t;
@@ -1249,7 +1367,7 @@ static ml_status transformer_test_free_releases_everything_and_is_idempotent(voi
 }
 
 static ml_status transformer_test_free_default_allocator_and_reuse(void) {
-    const ml_transformer_config cfg = { 4, 16, 2, 8 };
+    const ml_transformer_config cfg = { 4, 16, 2, 8, 1 };
     ml_transformer t;
     int round;
 
@@ -1400,7 +1518,7 @@ static ml_status transformer_test_init_matches_documented_draw_order(void) {
  * deterministically and takes the test process down, so a regression cannot pass quietly.
  */
 static ml_status transformer_test_is_valid_does_not_read_past_blocks_array(void) {
-    const ml_transformer_config cfg = { 4, 16, 2, 8 };
+    const ml_transformer_config cfg = { 4, 16, 2, 8, 1 };
     const size_t blocks_bytes = 2u * sizeof(ml_transformer_block);
     ml_transformer t;
     ml_transformer_block* original;
@@ -1471,6 +1589,9 @@ ml_status ml_run_transformer_lifecycle_tests(void) {
     static const transformer_test_case cases[] = {
         { "set-empty-resets-every-field", transformer_test_set_empty_resets_every_field },
         { "set-empty-null-is-noop", transformer_test_set_empty_null_is_noop },
+        { "config-head-dim", transformer_test_config_head_dim },
+        { "split-merge-heads-known-answer", transformer_test_split_merge_heads_known_answer },
+        { "split-merge-heads-reject-invalid", transformer_test_split_merge_heads_reject_invalid },
         { "count-known-values-and-formula", transformer_test_count_known_values_and_formula },
         { "count-formula-sweep", transformer_test_count_formula_sweep },
         { "count-rejects-invalid-arguments", transformer_test_count_rejects_invalid_arguments },

@@ -8,12 +8,13 @@
 #include "top_tensor.h"
 
 /*
- * Transformer v1 parameter lifecycle (TR3): define, allocate, initialize,
- * validate and free parameters. There is no forward pass here.
+ * Decoder-only Transformer lifecycle and execution (TR3/TR10): parameter,
+ * workspace, forward/backward, optimizer, and multi-head layout contracts.
  *
  * Architecture (docs/ARCHITECTURE.md, "Transformer architecture rewrite"):
- * decoder-only, pre-norm, one attention head with d_head == d_model, byte
- * vocabulary of 256, learned absolute positions up to max_seq_len, two-layer
+ * decoder-only, pre-norm, configurable attention heads with
+ * d_head == d_model/n_heads, byte vocabulary of 256, learned absolute
+ * positions up to max_seq_len, two-layer
  * ReLU feedforward with biases on both projections, no dropout, untied output
  * matrix with a bias. Q/K/V/attention-output projections are BIAS-FREE.
  *
@@ -51,7 +52,41 @@ typedef struct {
     int d_ff;
     int n_layers;
     int max_seq_len;
+    int n_heads;
 } ml_transformer_config;
+
+/*
+ * Validate a complete transformer configuration and return
+ * d_head = d_model / n_heads. All five dimensions must be positive and
+ * d_model must be exactly divisible by n_heads. The output is unchanged on
+ * failure. Parameter storage remains packed in d_model x d_model Q/K/V/O
+ * matrices; each head owns one disjoint d_head-wide output-column slice.
+ */
+ml_status ml_transformer_config_head_dim(const ml_transformer_config* config,
+                                         int* out_head_dim);
+
+/*
+ * Reorder packed projected states between row-major model layout and contiguous
+ * head-major layout:
+ *   packed:     (batch_size * sequence_length) x d_model
+ *   head-major: (batch_size * n_heads * sequence_length) x d_head
+ * where d_head = d_model / n_heads and head-major row index is
+ * ((batch * n_heads + head) * sequence_length + position).
+ *
+ * All dimensions must be positive, d_model must be divisible by n_heads, and
+ * both row products must fit int. Source and destination must be disjoint.
+ * Calls allocate nothing and leave the destination unchanged on failure.
+ */
+ml_status ml_transformer_split_heads(mat_t head_major,
+                                     mat_t packed,
+                                     int batch_size,
+                                     int sequence_length,
+                                     int n_heads);
+ml_status ml_transformer_merge_heads(mat_t packed,
+                                     mat_t head_major,
+                                     int batch_size,
+                                     int sequence_length,
+                                     int n_heads);
 
 /*
  * Optional allocation hooks (used for fault injection in tests). All-NULL means
@@ -105,8 +140,10 @@ typedef struct {
  * Cached activations for one transformer block. Every mat_t is a non-owning
  * view into ml_transformer_workspace.storage; callers must never free an
  * individual view. Hidden rows use batch-major row b*sequence+position.
- * attention_probs has (batch*sequence) rows and sequence columns; each batch
- * occupies an independent sequence x sequence square.
+ * q/k/v and attention_output are head-major
+ * `(batch*n_heads*sequence) x d_head`. attention_probs has
+ * `(batch*n_heads*sequence)` rows and `sequence` columns; each batch/head pair
+ * occupies an independent causal sequence x sequence square.
  */
 typedef struct {
     mat_t input;
@@ -296,7 +333,7 @@ void ml_transformer_set_empty(ml_transformer* model);
  *
  * Rules:
  * - config and out_count must be non-NULL
- * - d_model, d_ff, n_layers and max_seq_len must all be > 0
+ * - all five dimensions must be > 0 and d_model must be divisible by n_heads
  * - every multiplication and addition is checked BEFORE it is performed, so a
  *   configuration whose count does not fit size_t is rejected, never wrapped
  * - *out_count is written only on success; on any failure it is left unchanged

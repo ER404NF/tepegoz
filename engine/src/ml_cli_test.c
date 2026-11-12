@@ -314,7 +314,8 @@ static ml_status ml_cli_test_arch_default_is_mlp(void) {
 
     /* New transformer-only fields still get well-defined defaults even
      * though arch is mlp and they go unused. */
-    if (cfg.n_layers != 2 || cfg.d_model != 16 || cfg.d_ff != 64 || cfg.max_seq_len != 8) {
+    if (cfg.n_layers != 2 || cfg.n_heads != 1 || cfg.d_model != 16 ||
+        cfg.d_ff != 64 || cfg.max_seq_len != 8) {
         return ML_STATUS_ERROR;
     }
 
@@ -324,7 +325,8 @@ static ml_status ml_cli_test_arch_default_is_mlp(void) {
 static ml_status ml_cli_test_arch_parses_transformer_in_train_and_infer(void) {
     char* train_argv[] = {
         "engine_runner", "train", "--data", "x", "--arch", "transformer",
-        "--n_layers", "3", "--d_model", "32", "--d_ff", "128", "--max_seq_len", "64"
+        "--n_layers", "3", "--n_heads", "4", "--d_model", "32",
+        "--d_ff", "128", "--max_seq_len", "64"
     };
     char* infer_argv[] = {"engine_runner", "infer", "--ckpt", "x", "--prompt", "y", "--arch", "transformer"};
     ml_cli_config cfg;
@@ -334,7 +336,8 @@ static ml_status ml_cli_test_arch_parses_transformer_in_train_and_infer(void) {
         return ML_STATUS_ERROR;
     }
 
-    if (cfg.n_layers != 3 || cfg.d_model != 32 || cfg.d_ff != 128 || cfg.max_seq_len != 64) {
+    if (cfg.n_layers != 3 || cfg.n_heads != 4 || cfg.d_model != 32 ||
+        cfg.d_ff != 128 || cfg.max_seq_len != 64) {
         return ML_STATUS_ERROR;
     }
 
@@ -367,8 +370,12 @@ static ml_status ml_cli_test_arch_rejects_unknown_value(void) {
 }
 
 static ml_status ml_cli_test_transformer_shape_fields_reject_invalid(void) {
-    char* flags[] = {"--n_layers", "--d_model", "--d_ff", "--max_seq_len"};
+    char* flags[] = {"--n_layers", "--n_heads", "--d_model", "--d_ff", "--max_seq_len"};
     char* train_argv[] = {"engine_runner", "train", "--data", "x", "--n_layers", "0"};
+    char* nondivisible_argv[] = {
+        "engine_runner", "train", "--data", "x", "--arch", "transformer",
+        "--d_model", "16", "--n_heads", "3"
+    };
     size_t i;
     ml_cli_config cfg;
 
@@ -390,7 +397,10 @@ static ml_status ml_cli_test_transformer_shape_fields_reject_invalid(void) {
         }
     }
 
-    return ML_STATUS_OK;
+    return ml_cli_parse((int)(sizeof(nondivisible_argv) / sizeof(nondivisible_argv[0])),
+                        nondivisible_argv, &cfg) == ML_STATUS_INVALID_ARGUMENT
+               ? ML_STATUS_OK
+               : ML_STATUS_ERROR;
 }
 
 static ml_status ml_cli_test_arch_to_string(void) {

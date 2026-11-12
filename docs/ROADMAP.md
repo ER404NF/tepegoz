@@ -248,7 +248,7 @@ be silently changed or folded into the first model implementation.
 | TR3-G | Checkpointing and deterministic resume | TR3-F | PASS |
 | TR3-H | Autoregressive inference | TR3-G | PASS |
 | TR3-I | Final end-to-end acceptance | TR3-A-TR3-H | PASS |
-| TR10 | Multi-layer and multi-head capability | TR9 | DEFERRED |
+| TR10 | Multi-layer and multi-head capability | TR3 | IN PROGRESS |
 | TR11 | Tokenizer and production data pipeline | TR10 | DEFERRED |
 | SCALE-0 | Accelerator/distributed scope decision | TR9 profiling | DEFERRED |
 | SC1 | Accelerator backend | SCALE-0 approved | DEFERRED |
@@ -1817,6 +1817,20 @@ Required verification:
 
 Objective: move from the correctness reference model to a practically scalable
 transformer topology.
+
+Current status: **IN PROGRESS** pending hosted CI and owner approval. Fresh local
+strict-warning Debug and Release builds and their complete CTest suites pass.
+`n_heads` is CLI-configurable, requires exact `d_model % n_heads == 0`, and has
+a failure-preserving `d_head` query. Q/K/V/O storage remains packed
+`d_model x d_model`, so changing the number of heads does not change parameter
+count and each head owns a disjoint output-column slice. Split/merge,
+forward/backward, optimizer traversal, checkpoint v3, authenticated v2 one-head
+migration, exact resume, and incremental KV-cache execution are implemented and
+covered by focused local tests. The cache uses learned absolute positions;
+rollover therefore invalidates and prefills rather than retaining position-stale
+K/V. Owner approval is not claimed. The same audit also fixed workspace shapes whose
+`batch_size * sequence_length` exceeded the `int` row range; those shapes are
+now rejected before allocation or signed multiplication.
 
 Deliverables:
 
