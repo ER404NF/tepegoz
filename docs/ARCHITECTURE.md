@@ -2013,9 +2013,10 @@ validation, split/merge,
 multi-head forward/backward, optimizer coverage, checkpoint v3 with explicit v2
 one-head migration, exact multi-head resume, and transactional KV-cache
 execution are implemented. GitHub Actions run
-<https://github.com/ER404NF/tepegoz/actions/runs/43270784927> passed all ten jobs
-at commit `669bebc2962a55fe8748d94062b27ee4138191f3`. Owner approval remains open;
-this section does not declare TR10 approved.
+<https://github.com/ER404NF/tepegoz/actions/runs/43273565727> (attempt 2) passed
+all ten jobs at commit `a9627c5791e327de1db743d58dd7de14b105a538`.
+The aggregate smoke gate reports `TR10 FINAL RESULT: PASS`. Owner approval
+remains open; this section does not declare TR10 approved.
 
 ## Milestone gates
 

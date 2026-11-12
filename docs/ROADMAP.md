@@ -1820,11 +1820,12 @@ transformer topology.
 
 Current status: **READY FOR REVIEW** pending owner approval. Implementation and
 verification are complete at commit
-`669bebc2962a55fe8748d94062b27ee4138191f3`: GitHub Actions run
-<https://github.com/ER404NF/tepegoz/actions/runs/43270784927> passed all ten
+`a9627c5791e327de1db743d58dd7de14b105a538`: GitHub Actions run
+<https://github.com/ER404NF/tepegoz/actions/runs/43273565727> (attempt 2) passed all ten
 Linux GCC/Clang, macOS Clang, Windows MSVC, Windows MinGW and complete
 ASan+LSan+UBSan matrix jobs. Fresh local strict-warning Debug and Release builds
-and their complete CTest suites also pass.
+and their complete CTest suites also pass; the aggregate smoke gate reports
+`TR10 FINAL RESULT: PASS`.
 
 | TR10 status dimension | State |
 | --- | --- |
@@ -2012,8 +2013,8 @@ These requirements apply to every new milestone:
 TR0, TR1 and TR2 are PASS. TR3-A through TR3-I pass, and the owner approved the
 documented TR3 CPU/reference scope on 2026-10-22. TR10 implementation and
 verification are complete at commit
-`669bebc2962a55fe8748d94062b27ee4138191f3` and hosted run
-<https://github.com/ER404NF/tepegoz/actions/runs/43270784927>, but TR10 approval
+`a9627c5791e327de1db743d58dd7de14b105a538` and hosted run
+<https://github.com/ER404NF/tepegoz/actions/runs/43273565727> (attempt 2), but TR10 approval
 and Release remain unset. TR11 remains dependency-blocked on TR10 approval.
 Physical power-loss certification, TR11, SCALE-0 and SC1-SC4 remain outside the
 TR3 approval and require their own gates and authorization.
