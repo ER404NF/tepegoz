@@ -91,4 +91,20 @@ void ml_print_tr3_completion_gate(ml_status lifecycle_status,
                                   ml_status inference_status,
                                   ml_status baseline_status);
 
+/*
+ * Prints the TR10 multi-layer/multi-head completion gate. Each line is backed
+ * by the focused transformer suite that owns the named contract. The gate
+ * passes only when the preserved MS1-MS7/TR1 baseline and every TR10-bearing
+ * transformer suite pass together; those suites also retain the TR3 checks.
+ */
+void ml_print_tr10_completion_gate(ml_status lifecycle_status,
+                                   ml_status workspace_status,
+                                   ml_status block_status,
+                                   ml_status forward_status,
+                                   ml_status backward_status,
+                                   ml_status training_status,
+                                   ml_status checkpoint_status,
+                                   ml_status inference_status,
+                                   ml_status baseline_status);
+
 #endif

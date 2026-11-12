@@ -344,3 +344,44 @@ void ml_print_tr3_completion_gate(ml_status lifecycle_status,
     printf("TR3 FINAL RESULT: %s\n", all_ok ? "PASS" : "FAIL");
     ml_print_separator();
 }
+
+void ml_print_tr10_completion_gate(ml_status lifecycle_status,
+                                   ml_status workspace_status,
+                                   ml_status block_status,
+                                   ml_status forward_status,
+                                   ml_status backward_status,
+                                   ml_status training_status,
+                                   ml_status checkpoint_status,
+                                   ml_status inference_status,
+                                   ml_status baseline_status) {
+    const int lifecycle_ok = lifecycle_status == ML_STATUS_OK;
+    const int workspace_ok = workspace_status == ML_STATUS_OK;
+    const int block_ok = block_status == ML_STATUS_OK;
+    const int forward_ok = forward_status == ML_STATUS_OK;
+    const int backward_ok = backward_status == ML_STATUS_OK;
+    const int training_ok = training_status == ML_STATUS_OK;
+    const int checkpoint_ok = checkpoint_status == ML_STATUS_OK;
+    const int inference_ok = inference_status == ML_STATUS_OK;
+    const int baseline_ok = baseline_status == ML_STATUS_OK;
+    const int all_ok = baseline_ok && lifecycle_ok && workspace_ok &&
+                       block_ok && forward_ok && backward_ok && training_ok &&
+                       checkpoint_ok && inference_ok;
+
+    ml_print_separator();
+    printf("TR10 COMPLETION GATE\n");
+    ml_print_separator();
+
+    ml_print_gate_line("Preserved MS1-MS7 and TR1 regression baseline", baseline_ok);
+    ml_print_gate_line("Multi-head config, partition, and concatenation", lifecycle_ok);
+    ml_print_gate_line("Multi-layer/multi-head workspace ownership", workspace_ok);
+    ml_print_gate_line("Multi-layer residual and normalization behavior", block_ok);
+    ml_print_gate_line("Per-head causal forward and deterministic output", forward_ok);
+    ml_print_gate_line("Per-head backward and numerical gradients", backward_ok);
+    ml_print_gate_line("Optimizer coverage and deep tiny-model training", training_ok);
+    ml_print_gate_line("Versioned checkpoint migration and exact resume", checkpoint_ok);
+    ml_print_gate_line("KV-cache equivalence, reset, and context rollover", inference_ok);
+
+    ml_print_separator();
+    printf("TR10 FINAL RESULT: %s\n", all_ok ? "PASS" : "FAIL");
+    ml_print_separator();
+}

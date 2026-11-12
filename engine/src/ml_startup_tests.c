@@ -189,5 +189,15 @@ ml_status ml_run_startup_test_suite(void) {
                                  transformer_inference_status,
                                  tr3_baseline_status);
 
+    ml_print_tr10_completion_gate(transformer_lifecycle_status,
+                                  transformer_workspace_status,
+                                  transformer_block_status,
+                                  transformer_forward_status,
+                                  transformer_backward_status,
+                                  transformer_training_status,
+                                  transformer_checkpoint_status,
+                                  transformer_inference_status,
+                                  tr3_baseline_status);
+
     return tests_failed == 0 ? ML_STATUS_OK : ML_STATUS_ERROR;
 }
