@@ -2,6 +2,7 @@
 
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #ifdef _WIN32
 #include <windows.h>
@@ -1265,6 +1266,146 @@ cleanup:
     return status;
 }
 
+static ml_status train_test_checkpoint_tokenizer_migration(void) {
+    const char* data_path = "ml_train_tokenizer_migration_data.txt";
+    const char* checkpoint_path = "ml_train_tokenizer_migration.bin";
+    const unsigned char data[] = "abcdefghijklmnopqrstuvwxyz0123456789";
+    ml_cli_config cfg;
+    ml_train_context tc;
+    ml_model loaded_model;
+    void* extension = NULL;
+    size_t extension_bytes = 0u;
+    unsigned char* legacy = NULL;
+    unsigned char* corrupt = NULL;
+    size_t legacy_bytes;
+    uint32_t legacy_version = 1u;
+    ml_rng saved_train;
+    ml_rng saved_eval;
+    uint32_t discarded;
+    ml_status status = ML_STATUS_ERROR;
+
+    ml_train_context_set_empty(&tc);
+    ml_model_set_empty(&loaded_model);
+    (void)remove(checkpoint_path);
+    if (write_test_file(data_path, data, sizeof(data)) != ML_STATUS_OK) {
+        return ML_STATUS_ERROR;
+    }
+    make_default_cfg(&cfg, data_path);
+    cfg.ckpt_path = checkpoint_path;
+    cfg.optimizer = ML_CLI_OPTIMIZER_SGD;
+    if (ml_train_setup(&tc, &cfg) != ML_STATUS_OK) goto cleanup;
+    tc.completed_steps = 7u;
+    saved_train = tc.train_rng;
+    saved_eval = tc.eval_rng;
+    if (ml_train_save_checkpoint(&tc, &cfg, checkpoint_path) != ML_STATUS_OK ||
+        ml_model_load_checkpoint_extended(&loaded_model, checkpoint_path,
+                                          &extension, &extension_bytes) != ML_STATUS_OK ||
+        extension_bytes <= ML_TOKENIZER_SERIALIZED_SIZE) {
+        goto cleanup;
+    }
+
+    legacy_bytes = extension_bytes - ML_TOKENIZER_SERIALIZED_SIZE;
+    legacy = (unsigned char*)malloc(legacy_bytes);
+    corrupt = (unsigned char*)malloc(extension_bytes);
+    if (legacy == NULL || corrupt == NULL) goto cleanup;
+    memcpy(legacy, extension, legacy_bytes);
+    memcpy(legacy + sizeof(uint32_t), &legacy_version, sizeof(legacy_version));
+    tc.completed_steps = 99u;
+    if (!ml_rng_next_u32(&tc.train_rng, &discarded) ||
+        !ml_rng_next_u32(&tc.eval_rng, &discarded) ||
+        ml_train_restore_checkpoint(&tc, &cfg, legacy, legacy_bytes) != ML_STATUS_OK ||
+        tc.completed_steps != 7u ||
+        memcmp(&tc.train_rng, &saved_train, sizeof(saved_train)) != 0 ||
+        memcmp(&tc.eval_rng, &saved_eval, sizeof(saved_eval)) != 0) {
+        goto cleanup;
+    }
+
+    memcpy(corrupt, extension, extension_bytes);
+    corrupt[legacy_bytes + 12u] = 99u;
+    tc.completed_steps = 123u;
+    saved_train = tc.train_rng;
+    saved_eval = tc.eval_rng;
+    if (ml_train_restore_checkpoint(&tc, &cfg, corrupt, extension_bytes) !=
+            ML_STATUS_INVALID_ARGUMENT ||
+        tc.completed_steps != 123u ||
+        memcmp(&tc.train_rng, &saved_train, sizeof(saved_train)) != 0 ||
+        memcmp(&tc.eval_rng, &saved_eval, sizeof(saved_eval)) != 0) {
+        goto cleanup;
+    }
+    status = ML_STATUS_OK;
+
+cleanup:
+    free(corrupt);
+    free(legacy);
+    free(extension);
+    ml_model_free(&loaded_model);
+    ml_train_context_free(&tc);
+    (void)remove(data_path);
+    (void)remove(checkpoint_path);
+    return status;
+}
+
+static ml_status train_test_checkpoint_corrupt_adam_is_transactional(void) {
+    const char* data_path = "ml_train_corrupt_adam_data.txt";
+    const char* checkpoint_path = "ml_train_corrupt_adam.bin";
+    const unsigned char data[] = "abcdefghijklmnopqrstuvwxyz0123456789";
+    ml_cli_config cfg;
+    ml_train_context tc;
+    ml_model loaded_model;
+    void* extension = NULL;
+    size_t extension_bytes = 0u;
+    unsigned char* corrupt = NULL;
+    f32 not_a_number = (f32)NAN;
+    ml_rng saved_train;
+    ml_rng saved_eval;
+    ml_status status = ML_STATUS_ERROR;
+
+    ml_train_context_set_empty(&tc);
+    ml_model_set_empty(&loaded_model);
+    (void)remove(checkpoint_path);
+    if (write_test_file(data_path, data, sizeof(data)) != ML_STATUS_OK) {
+        return ML_STATUS_ERROR;
+    }
+    make_default_cfg(&cfg, data_path);
+    cfg.ckpt_path = checkpoint_path;
+    cfg.optimizer = ML_CLI_OPTIMIZER_ADAM;
+    if (ml_train_setup(&tc, &cfg) != ML_STATUS_OK ||
+        ml_train_save_checkpoint(&tc, &cfg, checkpoint_path) != ML_STATUS_OK ||
+        ml_model_load_checkpoint_extended(&loaded_model, checkpoint_path,
+                                          &extension, &extension_bytes) != ML_STATUS_OK ||
+        extension_bytes < sizeof(not_a_number)) {
+        goto cleanup;
+    }
+    corrupt = (unsigned char*)malloc(extension_bytes);
+    if (corrupt == NULL) goto cleanup;
+    memcpy(corrupt, extension, extension_bytes);
+    memcpy(corrupt + extension_bytes - sizeof(not_a_number),
+           &not_a_number, sizeof(not_a_number));
+    tc.adam.m_embedding.data[0] = 0.25f;
+    tc.adam.v_b2[255] = 0.5f;
+    tc.completed_steps = 123u;
+    saved_train = tc.train_rng;
+    saved_eval = tc.eval_rng;
+    if (ml_train_restore_checkpoint(&tc, &cfg, corrupt, extension_bytes) !=
+            ML_STATUS_INVALID_ARGUMENT ||
+        tc.adam.m_embedding.data[0] != 0.25f || tc.adam.v_b2[255] != 0.5f ||
+        tc.completed_steps != 123u ||
+        memcmp(&tc.train_rng, &saved_train, sizeof(saved_train)) != 0 ||
+        memcmp(&tc.eval_rng, &saved_eval, sizeof(saved_eval)) != 0) {
+        goto cleanup;
+    }
+    status = ML_STATUS_OK;
+
+cleanup:
+    free(corrupt);
+    free(extension);
+    ml_model_free(&loaded_model);
+    ml_train_context_free(&tc);
+    (void)remove(data_path);
+    (void)remove(checkpoint_path);
+    return status;
+}
+
 static ml_status train_test_locked_checkpoint_and_seed(void) {
     ml_cli_config cfg;
     ml_train_context tc;
@@ -1319,6 +1460,14 @@ ml_status ml_run_train_tests(void) {
     }
     if (train_test_checkpoint_rejects_invalid_tokenizer() != ML_STATUS_OK) {
         ml_print_test_summary("ml_train invalid tokenizer checkpoint", ML_STATUS_ERROR);
+        return ML_STATUS_ERROR;
+    }
+    if (train_test_checkpoint_tokenizer_migration() != ML_STATUS_OK) {
+        ml_print_test_summary("ml_train tokenizer checkpoint migration", ML_STATUS_ERROR);
+        return ML_STATUS_ERROR;
+    }
+    if (train_test_checkpoint_corrupt_adam_is_transactional() != ML_STATUS_OK) {
+        ml_print_test_summary("ml_train corrupt Adam transaction", ML_STATUS_ERROR);
         return ML_STATUS_ERROR;
     }
     if (train_test_locked_checkpoint_and_seed() != ML_STATUS_OK) {

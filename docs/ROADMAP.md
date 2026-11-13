@@ -1913,7 +1913,15 @@ state replacement. Authenticated v2 migrates to one head plus byte tokenizer;
 v3 preserves its head count and migrates to byte tokenizer. Focused tests cover
 v4 roundtrip/exact resume, both migrations, malformed descriptors with valid
 inner and outer checksums, transactional rejection, and I/O fault injection.
-MLP checkpoint tokenizer identity remains open.
+At this third-step boundary, MLP checkpoint tokenizer identity remained open.
+
+Fourth verified bounded step: MLP full-state extension v2 serializes the same
+canonical tokenizer descriptor under the outer model-checkpoint CRC. Extension
+v1 migrates as byte tokenizer. Restore now validates the full extension and all
+Adam values before any state mutation; focused corruption tests prove model-
+adjacent optimizer buffers, RNG streams, and progress remain unchanged when a
+late non-finite moment or malformed tokenizer is rejected. Manifest and CLI
+tokenizer selection remain open.
 
 Decision gate:
 

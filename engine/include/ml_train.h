@@ -35,8 +35,13 @@ typedef struct {
     uint64_t completed_steps;
 } ml_train_context;
 
-/* Full-state checkpoint helpers. Restore is used only after model/Adam
- * allocation during setup; failure requires freeing the context. */
+/*
+ * Full-state checkpoint helpers. Restore requires an already-valid context
+ * with model/Adam allocation matching cfg. It validates the complete extension
+ * before mutation; every failure leaves model, optimizer, RNGs, and progress
+ * unchanged. Extension v1 migrates as the canonical byte tokenizer; new saves
+ * write v2 with an explicit tokenizer descriptor.
+ */
 ml_status ml_train_save_checkpoint(const ml_train_context* tc, const ml_cli_config* cfg, const char* path);
 ml_status ml_train_restore_checkpoint(ml_train_context* tc, const ml_cli_config* cfg,
                                       const void* extension, size_t extension_bytes);

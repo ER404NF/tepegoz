@@ -2047,9 +2047,8 @@ four magic bytes, eight little-endian `uint32_t` fields (format version plus the
 seven descriptor fields), and a little-endian CRC32C over the preceding 36
 bytes. Decoding requires exact length, validates the checksum and canonical
 descriptor, and preserves the prior destination on every failure. This format
-defines tokenizer identity; datasets and transformer checkpoints carry it, but
-MLP checkpoints and dataset manifests do not yet do so, so TR11 remains in
-progress.
+defines tokenizer identity; datasets and both training-checkpoint families carry
+it, but dataset manifests do not yet do so, so TR11 remains in progress.
 
 `top_dataset` now owns one value-only tokenizer descriptor alongside its token
 buffer and split sizes. A successful raw-byte load installs the canonical byte
@@ -2067,8 +2066,16 @@ Authenticated v2 checkpoints migrate as one head plus byte tokenizer; v3 keeps
 its recorded head count and migrates as byte tokenizer. Model-only inference
 accepts both migrations because those formats could only have represented the
 byte vocabulary. The pre-existing dataset hash is unchanged, avoiding an
-ambiguous silent reinterpretation. MLP checkpoint migration remains a separate
-bounded format change because its extension is platform-native rather than TEZT.
+ambiguous silent reinterpretation.
+
+The platform-native MLP full-state extension is now version 2. It appends the
+same canonical 40-byte descriptor to the zero-initialized v1 header before any
+Adam moment buffers. Extension v1 migrates explicitly as byte tokenizer. Restore
+validates descriptor identity, complete length, all metadata, and every Adam
+value before copying any moment or changing progress/RNG state. This closes the
+previous partial-mutation defect in which an invalid late Adam value could be
+detected only after earlier buffers had already been overwritten. The outer
+model-checkpoint CRC continues to protect the complete extension.
 
 ## Milestone gates
 
