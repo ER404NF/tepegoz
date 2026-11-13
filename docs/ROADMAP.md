@@ -1903,8 +1903,17 @@ carries the canonical tokenizer descriptor; the exact-empty dataset carries an
 exact-empty descriptor. `top_dataset_is_valid` centralizes split and tokenizer
 identity invariants, sampling rejects corrupted identity before RNG/output
 mutation, and MLP/transformer checkpoint entry points reject an invalid dataset
-identity. Checkpoint formats do not yet serialize the tokenizer descriptor, so
-cross-checkpoint identity and migration remain open.
+identity. At this second-step boundary, checkpoint formats did not yet serialize
+the descriptor, so cross-checkpoint identity and migration remained open.
+
+Third verified bounded step: canonical transformer checkpoints are now TEZT v4
+and include the exact `TEZK` descriptor under both descriptor and complete-
+payload CRC32C integrity checks. Resume compares tokenizer identity before
+state replacement. Authenticated v2 migrates to one head plus byte tokenizer;
+v3 preserves its head count and migrates to byte tokenizer. Focused tests cover
+v4 roundtrip/exact resume, both migrations, malformed descriptors with valid
+inner and outer checksums, transactional rejection, and I/O fault injection.
+MLP checkpoint tokenizer identity remains open.
 
 Decision gate:
 

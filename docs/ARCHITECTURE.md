@@ -2047,8 +2047,9 @@ four magic bytes, eight little-endian `uint32_t` fields (format version plus the
 seven descriptor fields), and a little-endian CRC32C over the preceding 36
 bytes. Decoding requires exact length, validates the checksum and canonical
 descriptor, and preserves the prior destination on every failure. This format
-defines tokenizer identity only; dataset manifests and model checkpoints do not
-yet carry that identity, so TR11 remains in progress.
+defines tokenizer identity; datasets and transformer checkpoints carry it, but
+MLP checkpoints and dataset manifests do not yet do so, so TR11 remains in
+progress.
 
 `top_dataset` now owns one value-only tokenizer descriptor alongside its token
 buffer and split sizes. A successful raw-byte load installs the canonical byte
@@ -2056,9 +2057,18 @@ descriptor; the exact-empty dataset contains the all-zero empty descriptor.
 `top_dataset_is_valid` accepts only those two states and rejects inconsistent
 split metadata or tokenizer identity. Sampling and checkpoint entry points
 perform that validation before consuming RNG state, modifying outputs, or
-serializing training state. The checkpoint payload still lacks an explicit
-tokenizer field; adding one requires a versioned migration rather than silently
-changing the existing v2/v3 dataset hash.
+serializing training state.
+
+Transformer checkpoint v4 appends the exact 40-byte `TEZK` descriptor to the
+canonical fixed metadata before model values, placing it under both its own
+CRC32C and the outer complete-payload CRC32C. Resume compares the decoded
+descriptor with the loaded dataset before replacing model or optimizer state.
+Authenticated v2 checkpoints migrate as one head plus byte tokenizer; v3 keeps
+its recorded head count and migrates as byte tokenizer. Model-only inference
+accepts both migrations because those formats could only have represented the
+byte vocabulary. The pre-existing dataset hash is unchanged, avoiding an
+ambiguous silent reinterpretation. MLP checkpoint migration remains a separate
+bounded format change because its extension is platform-native rather than TEZT.
 
 ## Milestone gates
 

@@ -102,16 +102,18 @@ After building all targets, run `ctest --test-dir cmake-build-debug --output-on-
 The registered tests include `engine_smoke` (28 groups), independently
 selectable Transformer training/checkpoint-roundtrip/checkpoint-corruption/
 checkpoint-resume/inference entries, `dataset_close_failure`, and
-`review_regressions`. Transformer TEZT v3 checkpoints use canonical
+`review_regressions`. Transformer TEZT v4 checkpoints use canonical
 little-endian fixed-width fields, IEEE-754 bit encodings, a complete-payload
-CRC32C, explicit decode limits and transactional loads; unprotected TEZT v1 is
-rejected, while authenticated v2 files migrate explicitly to one head.
+CRC32C, explicit decode limits, transactional loads, and a CRC32C-protected
+tokenizer descriptor; unprotected TEZT v1 is rejected, authenticated v2 files
+migrate to one head plus the byte tokenizer, and v3 files migrate to the byte
+tokenizer while preserving their recorded head count.
 Successful filesystem sync calls are checked, but physical power-loss
 durability has not been certified on a device.
 
 TR11 work preserves the existing byte behavior as explicit tokenizer v1:
 token IDs 0..255 map exactly to arbitrary input bytes, with no reserved special
 or unknown token. Its canonical `TEZK` descriptor codec is implemented and
-tested, and loaded in-memory datasets now carry that identity. Checkpoints,
-manifests, and CLI preparation do not yet serialize or select it; TR11 therefore
-remains in progress.
+tested, and loaded in-memory datasets now carry that identity. Transformer v4
+checkpoints serialize it, while MLP training checkpoints, manifests, and CLI
+preparation do not yet serialize or select it; TR11 therefore remains in progress.
