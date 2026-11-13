@@ -21,7 +21,9 @@ both the preserved MLP and a decoder-only causal transformer v1:
 - Autoregressive text generation from a saved checkpoint
 
 Verify this by running `engine_smoke`, which runs the full test suite and
-prints milestone completion gates MS1 through MS7 plus TR1 and TR3. See
+prints milestone completion gates MS1 through MS7 plus TR1, TR3 and TR10. TR10
+is owner-approved as of 2026-11-13; Release remains unset and TR11 is the next
+dependency-eligible milestone. See
 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for design details and the
 reasoning behind specific choices (numeric layer scope, checkpoint format,
 short-prompt policy, and so on). See [`docs/ROADMAP.md`](docs/ROADMAP.md) for

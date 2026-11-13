@@ -248,7 +248,7 @@ be silently changed or folded into the first model implementation.
 | TR3-G | Checkpointing and deterministic resume | TR3-F | PASS |
 | TR3-H | Autoregressive inference | TR3-G | PASS |
 | TR3-I | Final end-to-end acceptance | TR3-A-TR3-H | PASS |
-| TR10 | Multi-layer and multi-head capability | TR3 | READY FOR REVIEW |
+| TR10 | Multi-layer and multi-head capability | TR3 | PASS |
 | TR11 | Tokenizer and production data pipeline | TR10 | DEFERRED |
 | SCALE-0 | Accelerator/distributed scope decision | TR9 profiling | DEFERRED |
 | SC1 | Accelerator backend | SCALE-0 approved | DEFERRED |
@@ -1818,20 +1818,22 @@ Required verification:
 Objective: move from the correctness reference model to a practically scalable
 transformer topology.
 
-Current status: **READY FOR REVIEW** pending owner approval. Implementation and
-verification are complete at commit
+Current status: **PASS**. The owner approved TR10 on 2026-11-13 based on commit
+`c1b0d8b5483d346c0e2b92881e659959a7310bcd` and GitHub Actions run
+<https://github.com/ER404NF/tepegoz/actions/runs/43278232056>, which passed all
+ten supported jobs. Implementation and verification were completed at commit
 `a9627c5791e327de1db743d58dd7de14b105a538`: GitHub Actions run
 <https://github.com/ER404NF/tepegoz/actions/runs/43273565727> (attempt 2) passed all ten
 Linux GCC/Clang, macOS Clang, Windows MSVC, Windows MinGW and complete
 ASan+LSan+UBSan matrix jobs. Fresh local strict-warning Debug and Release builds
 and their complete CTest suites also pass; the aggregate smoke gate reports
-`TR10 FINAL RESULT: PASS`.
+`TR10 FINAL RESULT: PASS`. See `TR10_APPROVAL_EVIDENCE_2026-11-13.md`.
 
 | TR10 status dimension | State |
 | --- | --- |
 | Implementation | COMPLETE |
 | Verification | COMPLETE |
-| Approval | UNSET |
+| Approval | APPROVED |
 | Release | UNSET |
 
 `n_heads` is CLI-configurable, requires exact `d_model % n_heads == 0`, and has
@@ -1842,7 +1844,7 @@ forward/backward, optimizer traversal, checkpoint v3, authenticated v2 one-head
 migration, exact resume, and incremental KV-cache execution are implemented and
 covered by focused local tests. The cache uses learned absolute positions;
 rollover therefore invalidates and prefills rather than retaining position-stale
-K/V. Owner approval is not claimed. The same audit also fixed workspace shapes whose
+K/V. The same audit also fixed workspace shapes whose
 `batch_size * sequence_length` exceeded the `int` row range; those shapes are
 now rejected before allocation or signed multiplication.
 
@@ -2011,10 +2013,9 @@ These requirements apply to every new milestone:
 ## 10. Immediate next work
 
 TR0, TR1 and TR2 are PASS. TR3-A through TR3-I pass, and the owner approved the
-documented TR3 CPU/reference scope on 2026-10-22. TR10 implementation and
-verification are complete at commit
-`a9627c5791e327de1db743d58dd7de14b105a538` and hosted run
-<https://github.com/ER404NF/tepegoz/actions/runs/43273565727> (attempt 2), but TR10 approval
-and Release remain unset. TR11 remains dependency-blocked on TR10 approval.
-Physical power-loss certification, TR11, SCALE-0 and SC1-SC4 remain outside the
-TR3 approval and require their own gates and authorization.
+documented TR3 CPU/reference scope on 2026-10-22. TR10 is PASS: the owner
+approved it on 2026-11-13 based on commit
+`c1b0d8b5483d346c0e2b92881e659959a7310bcd` and hosted run
+<https://github.com/ER404NF/tepegoz/actions/runs/43278232056>. TR10 Release
+remains unset. TR11 is now the next dependency-eligible milestone; SCALE-0 and
+SC1-SC4 retain their separate gates and authorization requirements.

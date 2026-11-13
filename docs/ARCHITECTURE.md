@@ -2015,8 +2015,11 @@ one-head migration, exact multi-head resume, and transactional KV-cache
 execution are implemented. GitHub Actions run
 <https://github.com/ER404NF/tepegoz/actions/runs/43273565727> (attempt 2) passed
 all ten jobs at commit `a9627c5791e327de1db743d58dd7de14b105a538`.
-The aggregate smoke gate reports `TR10 FINAL RESULT: PASS`. Owner approval
-remains open; this section does not declare TR10 approved.
+The aggregate smoke gate reports `TR10 FINAL RESULT: PASS`. The owner approved
+TR10 on 2026-11-13 based on commit
+`c1b0d8b5483d346c0e2b92881e659959a7310bcd` and GitHub Actions run
+<https://github.com/ER404NF/tepegoz/actions/runs/43278232056>. Release remains
+unset; the approval does not extend to TR11, SCALE-0 or SC1-SC4.
 
 ## Milestone gates
 
