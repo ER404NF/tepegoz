@@ -2021,6 +2021,35 @@ TR10 on 2026-11-13 based on commit
 <https://github.com/ER404NF/tepegoz/actions/runs/43278232056>. Release remains
 unset; the approval does not extend to TR11, SCALE-0 or SC1-SC4.
 
+## TR11 tokenizer identity foundation
+
+TR11 begins with a versioned tokenizer boundary rather than silently replacing
+the byte vocabulary. Three approaches were considered:
+
+1. Retain only implicit raw bytes. This is maximally reversible and simple but
+   provides no serialized tokenizer identity and cannot support an evidence-led
+   subword comparison.
+2. Introduce a subword tokenizer immediately. This could improve compression,
+   but choosing its algorithm and vocabulary without an authorized corpus and
+   measurements would make token IDs, model vocabulary shape and checkpoint
+   compatibility arbitrary.
+3. Establish a versioned tokenizer descriptor and preserve byte mode first,
+   then add measured alternatives behind the same identity contract.
+
+Option 3 is selected. `ml_tokenizer` v1 is allocation-free and canonical:
+token IDs 0 through 255 map exactly to the corresponding bytes. All byte
+sequences, including embedded zeroes and malformed UTF-8, round-trip exactly.
+There are no BOS, EOS, padding or unknown tokens because every byte is data;
+absent special-token IDs are represented explicitly as `UINT32_MAX`.
+
+The canonical serialized descriptor is the fixed 40-byte `TEZK` v1 format:
+four magic bytes, eight little-endian `uint32_t` fields (format version plus the
+seven descriptor fields), and a little-endian CRC32C over the preceding 36
+bytes. Decoding requires exact length, validates the checksum and canonical
+descriptor, and preserves the prior destination on every failure. This format
+defines tokenizer identity only; dataset manifests and model checkpoints do not
+yet carry that identity, so TR11 remains in progress.
+
 ## Milestone gates
 
 `ml_milestone_gate.c` prints a PASS/FAIL report per milestone. Each gate

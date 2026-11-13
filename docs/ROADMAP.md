@@ -1,6 +1,6 @@
 # TEPEGOZ Development Roadmap
 
-Status date: 2026-10-22
+Status date: 2026-11-13
 
 Review repairs verified on Windows: MLP checkpoint v2 now carries full training
 state, integrity checks and bounded loading; terminal rendering and dataset
@@ -249,7 +249,7 @@ be silently changed or folded into the first model implementation.
 | TR3-H | Autoregressive inference | TR3-G | PASS |
 | TR3-I | Final end-to-end acceptance | TR3-A-TR3-H | PASS |
 | TR10 | Multi-layer and multi-head capability | TR3 | PASS |
-| TR11 | Tokenizer and production data pipeline | TR10 | DEFERRED |
+| TR11 | Tokenizer and production data pipeline | TR10 | IN PROGRESS |
 | SCALE-0 | Accelerator/distributed scope decision | TR9 profiling | DEFERRED |
 | SC1 | Accelerator backend | SCALE-0 approved | DEFERRED |
 | SC2 | Distributed training and recovery | SC1 | DEFERRED |
@@ -1873,6 +1873,30 @@ Exit criteria:
 
 Objective: replace ad hoc raw-file training with a reproducible, measurable data
 contract suitable for larger experiments.
+
+Current status: **IN PROGRESS**. TR10 was owner-approved on 2026-11-13, making
+TR11 dependency-eligible. The initial source audit confirmed that the existing
+pipeline has only whole-file byte loading, a contiguous train/validation split,
+and checkpoint-local content fingerprints. It has no tokenizer identity,
+test split, manifest, bounded streaming ingestion, duplicate/contamination
+policy, or shared dataset identity contract.
+
+| TR11 status dimension | State |
+| --- | --- |
+| Implementation | IN PROGRESS |
+| Verification | IN PROGRESS |
+| Approval | UNSET |
+| Release | UNSET |
+
+First verified bounded step: `ml_tokenizer` defines a canonical allocation-free
+byte-tokenizer descriptor (`token_id == byte`, vocabulary 256, no reserved
+special/unknown token), deterministic arbitrary-byte encode/decode, and a
+fixed-size canonical `TEZK` v1 little-endian descriptor encoding protected by
+CRC32C. The focused tokenizer test includes all 256 byte values, malformed
+UTF-8 byte sequences, exact known-answer serialization, corruption/truncation/
+trailing-data rejection, alias rejection, and failure preservation. Fresh
+strict-warning Debug and Release suites pass 9/9. This descriptor is not yet
+wired into datasets, checkpoints, or the CLI, so TR11 is not ready for review.
 
 Decision gate:
 

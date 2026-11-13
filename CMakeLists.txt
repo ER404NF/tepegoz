@@ -19,6 +19,7 @@ add_library(tepegoz_engine STATIC
         engine/src/ml_string_utils.c
         engine/src/ml_validation.c
         engine/src/ml_cli.c
+        engine/src/ml_tokenizer.c
         engine/src/top_dataset.c
         engine/src/top_tensor.c
         engine/src/top_vector.c
@@ -88,6 +89,13 @@ add_test(NAME dataset_close_failure COMMAND dataset_close_failure)
 add_executable(review_regressions engine/tests/review_regressions.c)
 target_link_libraries(review_regressions PRIVATE tepegoz_engine)
 add_test(NAME review_regressions COMMAND review_regressions)
+add_executable(tokenizer_tests
+        engine/tests/tokenizer_tests.c
+        engine/src/ml_tokenizer_test.c
+)
+target_link_libraries(tokenizer_tests PRIVATE tepegoz_engine)
+add_test(NAME tokenizer_tests COMMAND tokenizer_tests)
+set_tests_properties(tokenizer_tests PROPERTIES LABELS "tokenizer;tr11")
 
 add_executable(engine_runner
         tools/runner/main.c
@@ -108,6 +116,7 @@ if (MSVC)
     target_compile_options(engine_runner PRIVATE /W4 /WX)
     target_compile_options(dataset_close_failure PRIVATE /W4 /WX)
     target_compile_options(review_regressions PRIVATE /W4 /WX)
+    target_compile_options(tokenizer_tests PRIVATE /W4 /WX)
     target_compile_options(transformer_runtime_runner PRIVATE /W4 /WX)
 else()
     target_compile_options(tepegoz_engine PRIVATE -Wall -Wextra -Wpedantic -Werror)
@@ -115,5 +124,6 @@ else()
     target_compile_options(engine_runner PRIVATE -Wall -Wextra -Wpedantic -Werror)
     target_compile_options(dataset_close_failure PRIVATE -Wall -Wextra -Wpedantic -Werror)
     target_compile_options(review_regressions PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    target_compile_options(tokenizer_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
     target_compile_options(transformer_runtime_runner PRIVATE -Wall -Wextra -Wpedantic -Werror)
 endif()

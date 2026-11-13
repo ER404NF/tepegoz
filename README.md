@@ -108,3 +108,9 @@ CRC32C, explicit decode limits and transactional loads; unprotected TEZT v1 is
 rejected, while authenticated v2 files migrate explicitly to one head.
 Successful filesystem sync calls are checked, but physical power-loss
 durability has not been certified on a device.
+
+TR11 work preserves the existing byte behavior as explicit tokenizer v1:
+token IDs 0..255 map exactly to arbitrary input bytes, with no reserved special
+or unknown token. Its canonical `TEZK` descriptor codec is implemented and
+tested, but tokenizer identity is not yet integrated into datasets,
+checkpoints, or CLI preparation; TR11 therefore remains in progress.
