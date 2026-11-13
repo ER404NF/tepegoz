@@ -6,6 +6,7 @@
 
 #include "ml_rng.h"
 #include "ml_status.h"
+#include "ml_tokenizer.h"
 
 /*
  * Raw byte-level dataset.
@@ -26,6 +27,8 @@ typedef struct {
     size_t n;
     size_t train_n;
     size_t val_n;
+    /* Canonical identity for tokens. Empty when the dataset is empty. */
+    ml_tokenizer tokenizer;
 } top_dataset;
 
 /*
@@ -47,6 +50,11 @@ typedef struct {
 } top_batch_u8;
 
 void top_dataset_set_empty(top_dataset* ds);
+/*
+ * Accepts either the exact empty state or a non-empty allocation with a
+ * canonical tokenizer and either no split or one exact train/validation split.
+ */
+int top_dataset_is_valid(const top_dataset* ds);
 /*
  * Load a non-empty byte file. ds must own no allocation on entry (fresh
  * storage or exact empty state), and ds object storage must not overlap the

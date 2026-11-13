@@ -14,7 +14,8 @@
 #define ML_TOKENIZER_SERIALIZED_SIZE 40u
 
 /*
- * Stable tokenizer identity used by datasets and checkpoints.
+ * Stable tokenizer identity used by datasets and intended for checkpoint
+ * serialization.
  *
  * The byte tokenizer is a compatibility mode with token id == byte value for
  * all 256 possible bytes. It has no reserved BOS, EOS, padding, or unknown

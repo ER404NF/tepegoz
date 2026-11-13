@@ -17,6 +17,28 @@ void top_dataset_set_empty(top_dataset* ds) {
     ds->n = 0;
     ds->train_n = 0;
     ds->val_n = 0;
+    ml_tokenizer_set_empty(&ds->tokenizer);
+}
+
+int top_dataset_is_valid(const top_dataset* ds) {
+    if (ds == NULL) {
+        return 0;
+    }
+    if (ds->tokens == NULL) {
+        return ds->n == 0u && ds->train_n == 0u && ds->val_n == 0u &&
+               ds->tokenizer.version == 0u && ds->tokenizer.kind == 0u &&
+               ds->tokenizer.vocab_size == 0u && ds->tokenizer.bos_token == 0u &&
+               ds->tokenizer.eos_token == 0u && ds->tokenizer.pad_token == 0u &&
+               ds->tokenizer.unk_token == 0u;
+    }
+    if (ds->n == 0u || !ml_tokenizer_is_valid(&ds->tokenizer)) {
+        return 0;
+    }
+    if (ds->train_n == 0u && ds->val_n == 0u) {
+        return 1;
+    }
+    return ds->train_n > 0u && ds->val_n > 0u &&
+           ds->train_n < ds->n && ds->val_n == ds->n - ds->train_n;
 }
 
 ml_status top_dataset_load_bytes(top_dataset* ds, const char* path) {
@@ -84,6 +106,10 @@ ml_status top_dataset_load_bytes(top_dataset* ds, const char* path) {
     ds->n = (size_t)file_size;
     ds->train_n = 0;
     ds->val_n = 0;
+    if (ml_tokenizer_init_byte(&ds->tokenizer) != ML_STATUS_OK) {
+        top_dataset_free(ds);
+        return ML_STATUS_ERROR;
+    }
 
     return ML_STATUS_OK;
 }
@@ -104,7 +130,7 @@ ml_status top_dataset_split(top_dataset* ds, double train_frac) {
         return ML_STATUS_INVALID_ARGUMENT;
     }
 
-    if (ds->n == 0) {
+    if (!top_dataset_is_valid(ds) || ds->tokens == NULL) {
         return ML_STATUS_INVALID_ARGUMENT;
     }
 
@@ -312,13 +338,7 @@ ml_status top_dataset_sample_batch(const top_dataset* ds,
         return ML_STATUS_INVALID_ARGUMENT;
     }
 
-    if (ds->tokens == NULL || ds->n == 0) {
-        return ML_STATUS_INVALID_ARGUMENT;
-    }
-
-    if ((ds->train_n == 0u) != (ds->val_n == 0u) ||
-        (ds->train_n > 0u &&
-         (ds->train_n > ds->n || ds->val_n != ds->n - ds->train_n))) {
+    if (!top_dataset_is_valid(ds) || ds->tokens == NULL) {
         return ML_STATUS_INVALID_ARGUMENT;
     }
 

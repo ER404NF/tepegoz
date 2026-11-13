@@ -47,7 +47,8 @@ static int ml_transformer_train_context_is_valid(
     int adam_is_empty;
     ml_transformer_adam_state empty_adam;
 
-    if (context == NULL || context->dataset.tokens == NULL ||
+    if (context == NULL || !top_dataset_is_valid(&context->dataset) ||
+        context->dataset.tokens == NULL ||
         context->dataset.n == 0u || context->dataset.train_n == 0u ||
         context->dataset.val_n == 0u ||
         context->dataset.train_n > context->dataset.n ||

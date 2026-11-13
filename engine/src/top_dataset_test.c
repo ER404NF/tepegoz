@@ -10,7 +10,11 @@
 
 static int dataset_is_empty_for_test(const top_dataset* ds) {
     return ds != NULL && ds->tokens == NULL && ds->n == 0u &&
-           ds->train_n == 0u && ds->val_n == 0u;
+           ds->train_n == 0u && ds->val_n == 0u &&
+           ds->tokenizer.version == 0u && ds->tokenizer.kind == 0u &&
+           ds->tokenizer.vocab_size == 0u && ds->tokenizer.bos_token == 0u &&
+           ds->tokenizer.eos_token == 0u && ds->tokenizer.pad_token == 0u &&
+           ds->tokenizer.unk_token == 0u;
 }
 
 static int batch_is_empty_for_test(const top_batch_u8* batch) {
@@ -57,7 +61,8 @@ static ml_status top_dataset_test_load_bytes(void) {
         return ML_STATUS_ERROR;
     }
 
-    if (ds.n != 5u ||
+    if (ds.n != 5u || !top_dataset_is_valid(&ds) ||
+        !ml_tokenizer_is_valid(&ds.tokenizer) ||
         ds.tokens[0] != 'h' ||
         ds.tokens[1] != 'e' ||
         ds.tokens[2] != 'l' ||
@@ -468,6 +473,9 @@ static ml_status top_dataset_test_sampling_rejects_modulo_remainder(void) {
     ds.n = 11u;
     ds.train_n = 0u;
     ds.val_n = 0u;
+    if (ml_tokenizer_init_byte(&ds.tokenizer) != ML_STATUS_OK) {
+        return ML_STATUS_ERROR;
+    }
     batch.x = x;
     batch.y = y;
     batch.B = 1;
@@ -505,6 +513,9 @@ static ml_status top_dataset_test_sampling_rejects_overlapping_storage(void) {
     ds.n = 4u;
     ds.train_n = 0u;
     ds.val_n = 0u;
+    if (ml_tokenizer_init_byte(&ds.tokenizer) != ML_STATUS_OK) {
+        return ML_STATUS_ERROR;
+    }
     batch.B = 1;
     batch.ctx = 2;
     ml_rng_reset(&rng);
@@ -512,6 +523,17 @@ static ml_status top_dataset_test_sampling_rejects_overlapping_storage(void) {
         return ML_STATUS_ERROR;
     }
     state_before = rng.state;
+
+    ds.tokenizer.kind = ML_TOKENIZER_KIND_EMPTY;
+    batch.x = &output_storage[0];
+    batch.y = separate_y;
+    if (top_dataset_sample_batch(&ds, &rng, 1, &batch) !=
+            ML_STATUS_INVALID_ARGUMENT ||
+        rng.state != state_before || output_storage[0] != 9u ||
+        separate_y[0] != 9u ||
+        ml_tokenizer_init_byte(&ds.tokenizer) != ML_STATUS_OK) {
+        return ML_STATUS_ERROR;
+    }
 
     batch.x = &tokens[1];
     batch.y = separate_y;
@@ -546,6 +568,9 @@ static ml_status top_dataset_test_sampling_rejects_overlapping_storage(void) {
     alias_ds.n = sizeof(rng_buffer_alias.bytes);
     alias_ds.train_n = 0u;
     alias_ds.val_n = 0u;
+    if (ml_tokenizer_init_byte(&alias_ds.tokenizer) != ML_STATUS_OK) {
+        return ML_STATUS_ERROR;
+    }
     batch.x = &output_storage[0];
     batch.y = separate_y;
     batch.B = 1;
@@ -573,6 +598,9 @@ static ml_status top_dataset_test_sampling_rejects_overlapping_storage(void) {
     alias_ds.n = sizeof(alias_ds);
     alias_ds.train_n = 0u;
     alias_ds.val_n = 0u;
+    if (ml_tokenizer_init_byte(&alias_ds.tokenizer) != ML_STATUS_OK) {
+        return ML_STATUS_ERROR;
+    }
     batch.x = &output_storage[0];
     state_before = rng.state;
     if (top_dataset_sample_batch(&alias_ds, &rng, 1, &batch) !=

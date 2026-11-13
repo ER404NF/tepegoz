@@ -1233,6 +1233,38 @@ cleanup:
     return status;
 }
 
+static ml_status train_test_checkpoint_rejects_invalid_tokenizer(void) {
+    const char* data_path = "ml_train_invalid_tokenizer_data.txt";
+    const char* checkpoint_path = "ml_train_invalid_tokenizer.bin";
+    const unsigned char data[] = "abcdefghijklmnopqrstuvwxyz";
+    ml_cli_config cfg;
+    ml_train_context tc;
+    ml_status status = ML_STATUS_ERROR;
+
+    ml_train_context_set_empty(&tc);
+    (void)remove(checkpoint_path);
+    if (write_test_file(data_path, data, sizeof(data)) != ML_STATUS_OK) {
+        return ML_STATUS_ERROR;
+    }
+    make_default_cfg(&cfg, data_path);
+    cfg.ckpt_path = checkpoint_path;
+    if (ml_train_setup(&tc, &cfg) != ML_STATUS_OK) goto cleanup;
+    tc.dataset.tokenizer.kind = ML_TOKENIZER_KIND_EMPTY;
+    if (ml_train_save_checkpoint(&tc, &cfg, checkpoint_path) !=
+        ML_STATUS_INVALID_ARGUMENT) goto cleanup;
+    if (ml_tokenizer_init_byte(&tc.dataset.tokenizer) != ML_STATUS_OK ||
+        ml_train_save_checkpoint(&tc, &cfg, checkpoint_path) != ML_STATUS_OK) {
+        goto cleanup;
+    }
+    status = ML_STATUS_OK;
+
+cleanup:
+    ml_train_context_free(&tc);
+    (void)remove(data_path);
+    (void)remove(checkpoint_path);
+    return status;
+}
+
 static ml_status train_test_locked_checkpoint_and_seed(void) {
     ml_cli_config cfg;
     ml_train_context tc;
@@ -1283,6 +1315,10 @@ ml_status ml_run_train_tests(void) {
     ml_print_separator();
     if (train_test_full_resume() != ML_STATUS_OK) {
         ml_print_test_summary("ml_train full-state exact resume", ML_STATUS_ERROR);
+        return ML_STATUS_ERROR;
+    }
+    if (train_test_checkpoint_rejects_invalid_tokenizer() != ML_STATUS_OK) {
+        ml_print_test_summary("ml_train invalid tokenizer checkpoint", ML_STATUS_ERROR);
         return ML_STATUS_ERROR;
     }
     if (train_test_locked_checkpoint_and_seed() != ML_STATUS_OK) {

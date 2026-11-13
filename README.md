@@ -112,5 +112,6 @@ durability has not been certified on a device.
 TR11 work preserves the existing byte behavior as explicit tokenizer v1:
 token IDs 0..255 map exactly to arbitrary input bytes, with no reserved special
 or unknown token. Its canonical `TEZK` descriptor codec is implemented and
-tested, but tokenizer identity is not yet integrated into datasets,
-checkpoints, or CLI preparation; TR11 therefore remains in progress.
+tested, and loaded in-memory datasets now carry that identity. Checkpoints,
+manifests, and CLI preparation do not yet serialize or select it; TR11 therefore
+remains in progress.

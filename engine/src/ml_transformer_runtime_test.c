@@ -1125,10 +1125,22 @@ static ml_status runtime_test_checkpoint_roundtrip(void) {
     context.completed_steps = 12u;
     saved_value = context.model.token_embedding.data[0];
     saved_rng = context.train_rng;
+    (void)remove(path);
+    context.dataset.tokenizer.kind = ML_TOKENIZER_KIND_EMPTY;
+    if (ml_transformer_checkpoint_save(&context, &config, path) !=
+            ML_STATUS_INVALID_ARGUMENT ||
+        !runtime_no_checkpoint_temporary_files(path) ||
+        ml_tokenizer_init_byte(&context.dataset.tokenizer) != ML_STATUS_OK) goto done;
     if (ml_transformer_checkpoint_save(&context, &config, path) != ML_STATUS_OK) goto done;
     context.model.token_embedding.data[0] += 1.0f;
     context.completed_steps = 99u;
-    if (!ml_rng_next_u32(&context.train_rng, &discarded_rng_value) ||
+    if (!ml_rng_next_u32(&context.train_rng, &discarded_rng_value)) goto done;
+    context.dataset.tokenizer.kind = ML_TOKENIZER_KIND_EMPTY;
+    if (ml_transformer_checkpoint_load(&context, &config, path) !=
+            ML_STATUS_INVALID_ARGUMENT ||
+        context.model.token_embedding.data[0] != saved_value + 1.0f ||
+        context.completed_steps != 99u ||
+        ml_tokenizer_init_byte(&context.dataset.tokenizer) != ML_STATUS_OK ||
         ml_transformer_checkpoint_load(&context, &config, path) != ML_STATUS_OK ||
         context.model.token_embedding.data[0] != saved_value ||
         context.completed_steps != 12u ||

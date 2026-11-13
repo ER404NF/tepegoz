@@ -1895,8 +1895,16 @@ fixed-size canonical `TEZK` v1 little-endian descriptor encoding protected by
 CRC32C. The focused tokenizer test includes all 256 byte values, malformed
 UTF-8 byte sequences, exact known-answer serialization, corruption/truncation/
 trailing-data rejection, alias rejection, and failure preservation. Fresh
-strict-warning Debug and Release suites pass 9/9. This descriptor is not yet
-wired into datasets, checkpoints, or the CLI, so TR11 is not ready for review.
+strict-warning Debug and Release suites pass 9/9. At this first-step boundary,
+the descriptor was not yet wired into datasets, checkpoints, or the CLI.
+
+Second verified bounded step: every successfully loaded `top_dataset` now
+carries the canonical tokenizer descriptor; the exact-empty dataset carries an
+exact-empty descriptor. `top_dataset_is_valid` centralizes split and tokenizer
+identity invariants, sampling rejects corrupted identity before RNG/output
+mutation, and MLP/transformer checkpoint entry points reject an invalid dataset
+identity. Checkpoint formats do not yet serialize the tokenizer descriptor, so
+cross-checkpoint identity and migration remain open.
 
 Decision gate:
 
