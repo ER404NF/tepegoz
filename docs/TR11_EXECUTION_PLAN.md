@@ -203,10 +203,10 @@ suite pass. Hosted evidence must reference the final commit, not the baseline.
 | TEZK/tokenizer identity foundation | COMPLETE | PASS | PASS | baseline green |
 | SHA-256 and streamed file identity | COMPLETE | PASS | PASS | baseline green |
 | TEZR/TEZM in-memory canonical codecs | COMPLETE | PASS | PASS | baseline green |
-| Transactional manifest file persistence | COMPLETE | PASS | Debug and Release 11/11 PASS | run 43633715003: 9/10 PASS; MSVC C4701 fix pending hosted rerun |
-| Versioned filtering/contamination policy | COMPLETE | PASS | Debug and Release 12/12 PASS | NOT RUN |
-| Deterministic streamed/sharded materialization | NOT STARTED | NOT RUN | NOT RUN | NOT RUN |
-| Exact reconciliation | IN PROGRESS - policy/source/split/reason totals complete; shard totals open | PASS | Debug and Release 12/12 PASS | NOT RUN |
+| Transactional manifest file persistence | COMPLETE | PASS | Debug and Release 11/11 PASS | run 43634570979: 10/10 PASS |
+| Versioned filtering/contamination policy | COMPLETE | PASS | Debug and Release 12/12 PASS | run 43634570979: 10/10 PASS |
+| Deterministic streamed/sharded materialization | IN PROGRESS - bounded in-memory adapter complete; production shards open | PASS | Debug and Release 12/12 PASS | NOT RUN |
+| Exact reconciliation | IN PROGRESS - policy/source/split/reason totals complete; shard totals open | PASS | Debug and Release 12/12 PASS | run 43634570979: 10/10 PASS for completed scope |
 | Training/checkpoint/CLI integration | NOT STARTED | NOT RUN | NOT RUN | NOT RUN |
 | Tokenizer comparison decision | NOT STARTED | NOT RUN | NOT RUN | NOT RUN |
 | TR11 aggregate gate | NOT STARTED | NOT RUN | NOT RUN | NOT RUN |

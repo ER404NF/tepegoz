@@ -6,8 +6,10 @@
 
 #include "ml_dataset_manifest.h"
 #include "ml_status.h"
+#include "top_dataset.h"
 
 #define ML_DATASET_POLICY_VERSION 1u
+#define ML_DATASET_IN_MEMORY_MAX_BYTES (256u * 1024u * 1024u)
 
 typedef enum {
     ML_DATASET_REASON_ACCEPTED = 0,
@@ -76,5 +78,35 @@ ml_status ml_dataset_policy_evaluate(
     ml_dataset_policy_outcome* outcomes,
     size_t outcome_capacity,
     ml_dataset_reconciliation* reconciliation);
+
+/*
+ * Reauthenticate/evaluate candidates, retain only accepted records, sort them
+ * by source bytes, and require the result to pass the accepted-manifest policy.
+ * accepted_capacity must be at least record_count so capacity is validated
+ * before source I/O. Failure preserves accepted_records, accepted_count, and
+ * reconciliation. The resulting records can be published with
+ * ml_dataset_manifest_save_file.
+ */
+ml_status ml_dataset_build_accepted_manifest(
+    const ml_dataset_manifest_record* records,
+    size_t record_count,
+    ml_dataset_manifest_record* accepted_records,
+    size_t accepted_capacity,
+    size_t* accepted_count,
+    ml_dataset_reconciliation* reconciliation);
+
+/*
+ * Bounded compatibility adapter for the current in-memory trainers. Accepted
+ * records are revalidated and reauthenticated while each source is streamed
+ * directly into a staged allocation. The final layout is train, validation,
+ * test; sources within each partition are ordered by source bytes. Success
+ * atomically replaces an exact-empty or valid prior dataset. Failure preserves
+ * it. The explicit 256 MiB cap prevents this adapter from becoming the
+ * production large-corpus path; larger builds must use deterministic shards.
+ */
+ml_status ml_dataset_materialize_top_dataset(
+    const ml_dataset_manifest_record* accepted_records,
+    size_t record_count,
+    top_dataset* output);
 
 #endif

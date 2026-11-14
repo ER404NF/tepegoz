@@ -2004,6 +2004,17 @@ near-duplicate rule have documented false-positive/false-negative limitations.
 Fresh strict-warning Debug and Release suites pass 12/12. Shard materialization,
 shard reconciliation, checkpoint identity, and CLI connection remain open.
 
+Thirteenth verified bounded step: candidate policy output now builds a
+permutation-independent accepted record set that passes the canonical TEZM
+manifest gate. A 256 MiB compatibility adapter reauthenticates and streams those
+sources into the existing contiguous `top_dataset` layout in train, validation,
+test order, with canonical source order inside each split. Complete SHA-256,
+byte-count, allocation-failure, identity-drift, and prior-valid output-
+preservation tests pass in strict Debug and Release suites (12/12). This bounded
+adapter enables current CPU trainers but is explicitly not the outstanding
+large-corpus sharded path; deterministic shard publication and shard totals
+remain open.
+
 Decision gate:
 
 - Compare byte-level tokens with a versioned subword tokenizer using compression

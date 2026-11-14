@@ -2197,6 +2197,22 @@ one stable machine-readable reason. Byte-tokenizer token counts equal accepted
 bytes. Shard accounting remains a later materialization connection, so this
 policy-stage reconciliation alone does not complete TR11.
 
+The first materialization connection is deliberately bounded. The accepted-set
+builder reauthenticates candidates, retains only accepted outcomes, source-sorts
+them, and requires the resulting records to pass the canonical accepted-
+manifest gate. The compatibility adapter then streams each accepted source
+directly into one staged allocation ordered as train, validation, then test,
+with source-byte order inside each partition. It recomputes exact SHA-256 and
+byte count while copying and atomically replaces an empty or prior-valid
+`top_dataset` only after the complete three-way layout validates.
+
+That adapter is capped at 256 MiB because current MLP and transformer trainers
+own a contiguous in-memory `top_dataset`. It proves the manifest-to-existing-
+trainer connection for bounded experiments, but it is not the large-corpus
+production path and does not satisfy the outstanding deterministic shard
+contract. Source files are streamed one at a time; the accepted corpus itself
+is resident only in this explicitly bounded compatibility adapter.
+
 ## Milestone gates
 
 `ml_milestone_gate.c` prints a PASS/FAIL report per milestone. Each gate

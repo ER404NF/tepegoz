@@ -625,3 +625,258 @@ ml_status ml_dataset_policy_evaluate(
     free(entries);
     return status;
 }
+
+static int pipeline_compare_manifest_source(const void* left,
+                                            const void* right) {
+    const ml_dataset_manifest_record* a =
+        (const ml_dataset_manifest_record*)left;
+    const ml_dataset_manifest_record* b =
+        (const ml_dataset_manifest_record*)right;
+    return strcmp(a->source, b->source);
+}
+
+ml_status ml_dataset_build_accepted_manifest(
+    const ml_dataset_manifest_record* records,
+    size_t record_count,
+    ml_dataset_manifest_record* accepted_records,
+    size_t accepted_capacity,
+    size_t* accepted_count,
+    ml_dataset_reconciliation* reconciliation) {
+    ml_dataset_policy_outcome* outcomes = NULL;
+    ml_dataset_manifest_record* staged = NULL;
+    ml_dataset_reconciliation staged_reconciliation;
+    ml_dataset_manifest_audit audit;
+    size_t records_bytes;
+    size_t accepted_bytes;
+    size_t count = 0u;
+    size_t i;
+    ml_status status;
+    if (records == NULL || accepted_records == NULL || accepted_count == NULL ||
+        reconciliation == NULL || record_count == 0u ||
+        accepted_capacity < record_count ||
+        record_count > SIZE_MAX / sizeof(*records) ||
+        accepted_capacity > SIZE_MAX / sizeof(*accepted_records) ||
+        record_count > SIZE_MAX / sizeof(*outcomes)) {
+        return ML_STATUS_INVALID_ARGUMENT;
+    }
+    records_bytes = record_count * sizeof(*records);
+    accepted_bytes = accepted_capacity * sizeof(*accepted_records);
+    if (pipeline_ranges_overlap(records, records_bytes, accepted_records,
+                                accepted_bytes) ||
+        pipeline_ranges_overlap(records, records_bytes, accepted_count,
+                                sizeof(*accepted_count)) ||
+        pipeline_ranges_overlap(records, records_bytes, reconciliation,
+                                sizeof(*reconciliation)) ||
+        pipeline_ranges_overlap(accepted_records, accepted_bytes,
+                                accepted_count, sizeof(*accepted_count)) ||
+        pipeline_ranges_overlap(accepted_records, accepted_bytes,
+                                reconciliation, sizeof(*reconciliation)) ||
+        pipeline_ranges_overlap(accepted_count, sizeof(*accepted_count),
+                                reconciliation, sizeof(*reconciliation))) {
+        return ML_STATUS_INVALID_ARGUMENT;
+    }
+    outcomes = (ml_dataset_policy_outcome*)pipeline_malloc(
+        record_count * sizeof(*outcomes));
+    if (outcomes == NULL) return ML_STATUS_ERROR;
+    status = ml_dataset_policy_evaluate(records, record_count, outcomes,
+                                        record_count,
+                                        &staged_reconciliation);
+    if (status != ML_STATUS_OK) {
+        free(outcomes);
+        return status;
+    }
+    for (i = 0u; i < record_count; ++i) {
+        if (outcomes[i].reason == (uint32_t)ML_DATASET_REASON_ACCEPTED) ++count;
+    }
+    if (count == 0u || count > SIZE_MAX / sizeof(*staged)) {
+        free(outcomes);
+        return ML_STATUS_INVALID_STATE;
+    }
+    staged = (ml_dataset_manifest_record*)pipeline_malloc(
+        count * sizeof(*staged));
+    if (staged == NULL) {
+        free(outcomes);
+        return ML_STATUS_ERROR;
+    }
+    count = 0u;
+    for (i = 0u; i < record_count; ++i) {
+        if (outcomes[i].reason == (uint32_t)ML_DATASET_REASON_ACCEPTED) {
+            staged[count++] = records[i];
+        }
+    }
+    qsort(staged, count, sizeof(*staged), pipeline_compare_manifest_source);
+    status = ml_dataset_manifest_validate(staged, count, &audit);
+    if (status == ML_STATUS_OK) {
+        memcpy(accepted_records, staged, count * sizeof(*accepted_records));
+        *accepted_count = count;
+        *reconciliation = staged_reconciliation;
+    }
+    free(staged);
+    free(outcomes);
+    return status;
+}
+
+static int pipeline_compare_materialization_order(const void* left,
+                                                  const void* right) {
+    const pipeline_entry* a = (const pipeline_entry*)left;
+    const pipeline_entry* b = (const pipeline_entry*)right;
+    if (a->split != b->split) return a->split < b->split ? -1 : 1;
+    return strcmp(a->source, b->source);
+}
+
+static ml_status pipeline_copy_authenticated_source(
+    const ml_dataset_manifest_record* record,
+    uint8_t* destination) {
+    FILE* file;
+    ml_sha256_context sha;
+    uint8_t digest[ML_SHA256_DIGEST_SIZE];
+    uint64_t copied = 0u;
+    ml_status status = ML_STATUS_OK;
+    int close_failed;
+    if (record == NULL || destination == NULL ||
+        ml_sha256_init(&sha) != ML_STATUS_OK) {
+        return ML_STATUS_INVALID_ARGUMENT;
+    }
+    file = fopen(record->source, "rb");
+    if (file == NULL) return ML_STATUS_IO_ERROR;
+    while (copied < record->byte_size) {
+        const uint64_t remaining = record->byte_size - copied;
+        const size_t request = remaining > PIPELINE_BUFFER_SIZE
+                                   ? PIPELINE_BUFFER_SIZE
+                                   : (size_t)remaining;
+        const size_t got = fread(destination + (size_t)copied, 1u, request,
+                                 file);
+        if (got != request) {
+            status = ferror(file) ? ML_STATUS_IO_ERROR
+                                  : ML_STATUS_INVALID_STATE;
+            break;
+        }
+        if (ml_sha256_update(&sha, destination + (size_t)copied, got) !=
+            ML_STATUS_OK) {
+            status = ML_STATUS_ERROR;
+            break;
+        }
+        copied += (uint64_t)got;
+    }
+    if (status == ML_STATUS_OK) {
+        const int trailing = fgetc(file);
+        if (ferror(file)) {
+            status = ML_STATUS_IO_ERROR;
+        } else if (trailing != EOF) {
+            status = ML_STATUS_INVALID_STATE;
+        }
+    }
+    close_failed = fclose(file) != 0;
+    if (close_failed) status = ML_STATUS_IO_ERROR;
+    if (status == ML_STATUS_OK &&
+        (ml_sha256_final(&sha, digest) != ML_STATUS_OK ||
+         memcmp(digest, record->sha256, sizeof(digest)) != 0)) {
+        status = ML_STATUS_INVALID_STATE;
+    }
+    return status;
+}
+
+ml_status ml_dataset_materialize_top_dataset(
+    const ml_dataset_manifest_record* accepted_records,
+    size_t record_count,
+    top_dataset* output) {
+    ml_dataset_manifest_audit audit;
+    ml_dataset_policy_outcome* outcomes = NULL;
+    ml_dataset_reconciliation reconciliation;
+    pipeline_entry* order = NULL;
+    top_dataset staged;
+    uint8_t* prior_tokens;
+    size_t records_bytes;
+    size_t total_bytes;
+    size_t offset = 0u;
+    size_t i;
+    ml_status status;
+    if (accepted_records == NULL || output == NULL || record_count == 0u ||
+        record_count > ML_DATASET_MANIFEST_MAX_RECORDS ||
+        record_count > SIZE_MAX / sizeof(*accepted_records) ||
+        record_count > SIZE_MAX / sizeof(*order) ||
+        !top_dataset_is_valid(output)) {
+        return ML_STATUS_INVALID_ARGUMENT;
+    }
+    records_bytes = record_count * sizeof(*accepted_records);
+    if (pipeline_ranges_overlap(accepted_records, records_bytes, output,
+                                sizeof(*output)) ||
+        (output->tokens != NULL &&
+         (pipeline_ranges_overlap(output->tokens, output->n, output,
+                                  sizeof(*output)) ||
+          pipeline_ranges_overlap(output->tokens, output->n,
+                                  accepted_records, records_bytes)))) {
+        return ML_STATUS_INVALID_ARGUMENT;
+    }
+    outcomes = (ml_dataset_policy_outcome*)pipeline_malloc(
+        record_count * sizeof(*outcomes));
+    if (outcomes == NULL) return ML_STATUS_ERROR;
+    status = ml_dataset_policy_evaluate(accepted_records, record_count,
+                                        outcomes, record_count,
+                                        &reconciliation);
+    if (status == ML_STATUS_OK &&
+        reconciliation.accepted_sources != (uint64_t)record_count) {
+        status = ML_STATUS_INVALID_STATE;
+    }
+    free(outcomes);
+    if (status != ML_STATUS_OK) return status;
+    status = ml_dataset_manifest_validate(accepted_records, record_count,
+                                          &audit);
+    if (status != ML_STATUS_OK) return status;
+    if (audit.split_bytes[0] > (uint64_t)SIZE_MAX ||
+        audit.split_bytes[1] > (uint64_t)SIZE_MAX ||
+        audit.split_bytes[2] > (uint64_t)SIZE_MAX ||
+        audit.split_bytes[0] > UINT64_MAX - audit.split_bytes[1] ||
+        audit.split_bytes[0] + audit.split_bytes[1] >
+            UINT64_MAX - audit.split_bytes[2]) {
+        return ML_STATUS_INVALID_ARGUMENT;
+    }
+    if (audit.split_bytes[0] + audit.split_bytes[1] + audit.split_bytes[2] >
+        ML_DATASET_IN_MEMORY_MAX_BYTES) {
+        return ML_STATUS_INVALID_ARGUMENT;
+    }
+    total_bytes = (size_t)(audit.split_bytes[0] + audit.split_bytes[1] +
+                           audit.split_bytes[2]);
+    order = (pipeline_entry*)pipeline_malloc(record_count * sizeof(*order));
+    if (order == NULL) return ML_STATUS_ERROR;
+    for (i = 0u; i < record_count; ++i) {
+        order[i].index = i;
+        order[i].source = accepted_records[i].source;
+        order[i].byte_size = accepted_records[i].byte_size;
+        order[i].split = accepted_records[i].split;
+    }
+    qsort(order, record_count, sizeof(*order),
+          pipeline_compare_materialization_order);
+    top_dataset_set_empty(&staged);
+    staged.tokens = (uint8_t*)pipeline_malloc(total_bytes);
+    if (staged.tokens == NULL) {
+        free(order);
+        return ML_STATUS_ERROR;
+    }
+    for (i = 0u; i < record_count; ++i) {
+        const ml_dataset_manifest_record* record =
+            &accepted_records[order[i].index];
+        status = pipeline_copy_authenticated_source(record,
+                                                    staged.tokens + offset);
+        if (status != ML_STATUS_OK) {
+            free(staged.tokens);
+            free(order);
+            return status;
+        }
+        offset += (size_t)record->byte_size;
+    }
+    free(order);
+    staged.n = total_bytes;
+    staged.train_n = (size_t)audit.split_bytes[0];
+    staged.val_n = (size_t)audit.split_bytes[1];
+    staged.test_n = (size_t)audit.split_bytes[2];
+    staged.tokenizer = accepted_records[0].tokenizer;
+    if (offset != total_bytes || !top_dataset_is_valid(&staged)) {
+        free(staged.tokens);
+        return ML_STATUS_INVALID_STATE;
+    }
+    prior_tokens = output->tokens;
+    *output = staged;
+    free(prior_tokens);
+    return ML_STATUS_OK;
+}

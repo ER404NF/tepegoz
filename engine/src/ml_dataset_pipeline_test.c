@@ -7,6 +7,10 @@
 #include "ml_tokenizer.h"
 
 #define PIPELINE_TEST_RECORDS 15u
+#define PIPELINE_ACCEPTED_RECORDS 4u
+
+static const char k_pipeline_accepted_manifest[] =
+    "ml_pipeline_accepted.tezm";
 
 static const char* const k_pipeline_paths[14] = {
     "ml_pipeline_00_train.txt",
@@ -62,6 +66,8 @@ static void pipeline_test_cleanup(void) {
          ++i) {
         (void)remove(k_pipeline_paths[i]);
     }
+    (void)remove(k_pipeline_accepted_manifest);
+    (void)remove("ml_pipeline_accepted.tezm.tmp.0");
 }
 
 static ml_status pipeline_test_prepare_files(void) {
@@ -271,11 +277,183 @@ static ml_status pipeline_test_failure_preservation(void) {
     return ML_STATUS_OK;
 }
 
+static ml_status pipeline_test_accepted_manifest_build(void) {
+    ml_dataset_manifest_record records[PIPELINE_TEST_RECORDS];
+    ml_dataset_manifest_record permuted[PIPELINE_TEST_RECORDS];
+    ml_dataset_manifest_record accepted[PIPELINE_TEST_RECORDS];
+    ml_dataset_manifest_record repeated[PIPELINE_TEST_RECORDS];
+    ml_dataset_manifest_record loaded[PIPELINE_TEST_RECORDS];
+    ml_dataset_manifest_record before[PIPELINE_TEST_RECORDS];
+    ml_dataset_reconciliation reconciliation;
+    ml_dataset_reconciliation repeated_reconciliation;
+    ml_dataset_reconciliation reconciliation_before;
+    size_t accepted_count = 0u;
+    size_t repeated_count = 0u;
+    size_t loaded_count = 0u;
+    size_t occurrence;
+    size_t i;
+    if (pipeline_test_prepare_records(records) != ML_STATUS_OK) {
+        return ML_STATUS_ERROR;
+    }
+    for (i = 0u; i < PIPELINE_TEST_RECORDS; ++i) {
+        permuted[i] = records[PIPELINE_TEST_RECORDS - 1u - i];
+    }
+    if (ml_dataset_build_accepted_manifest(
+            records, PIPELINE_TEST_RECORDS, accepted,
+            PIPELINE_TEST_RECORDS, &accepted_count,
+            &reconciliation) != ML_STATUS_OK ||
+        ml_dataset_build_accepted_manifest(
+            permuted, PIPELINE_TEST_RECORDS, repeated,
+            PIPELINE_TEST_RECORDS, &repeated_count,
+            &repeated_reconciliation) != ML_STATUS_OK ||
+        accepted_count != PIPELINE_ACCEPTED_RECORDS ||
+        repeated_count != accepted_count ||
+        memcmp(accepted, repeated,
+               accepted_count * sizeof(*accepted)) != 0 ||
+        memcmp(&reconciliation, &repeated_reconciliation,
+               sizeof(reconciliation)) != 0 ||
+        strcmp(accepted[0].source, k_pipeline_paths[0]) != 0 ||
+        strcmp(accepted[1].source, k_pipeline_paths[1]) != 0 ||
+        strcmp(accepted[2].source, k_pipeline_paths[2]) != 0 ||
+        strcmp(accepted[3].source, k_pipeline_paths[5]) != 0 ||
+        ml_dataset_manifest_save_file(k_pipeline_accepted_manifest, accepted,
+                                      accepted_count) != ML_STATUS_OK ||
+        ml_dataset_manifest_load_file(k_pipeline_accepted_manifest, loaded,
+                                      PIPELINE_TEST_RECORDS,
+                                      &loaded_count) != ML_STATUS_OK ||
+        loaded_count != accepted_count ||
+        memcmp(loaded, accepted,
+               accepted_count * sizeof(*accepted)) != 0) {
+        return ML_STATUS_ERROR;
+    }
+
+    memset(accepted, 0xa5, sizeof(accepted));
+    memcpy(before, accepted, sizeof(before));
+    accepted_count = 777u;
+    memset(&reconciliation, 0x5a, sizeof(reconciliation));
+    reconciliation_before = reconciliation;
+    for (occurrence = 1u; occurrence <= 4u; ++occurrence) {
+        ml_dataset_pipeline_test_fail_allocation(occurrence);
+        if (ml_dataset_build_accepted_manifest(
+                records, PIPELINE_TEST_RECORDS, accepted,
+                PIPELINE_TEST_RECORDS, &accepted_count,
+                &reconciliation) != ML_STATUS_ERROR) {
+            ml_dataset_pipeline_test_reset_faults();
+            return ML_STATUS_ERROR;
+        }
+        ml_dataset_pipeline_test_reset_faults();
+        if (accepted_count != 777u ||
+            memcmp(accepted, before, sizeof(accepted)) != 0 ||
+            memcmp(&reconciliation, &reconciliation_before,
+                   sizeof(reconciliation)) != 0) {
+            return ML_STATUS_ERROR;
+        }
+    }
+    if (ml_dataset_build_accepted_manifest(
+            records, PIPELINE_TEST_RECORDS, accepted,
+            PIPELINE_TEST_RECORDS - 1u, &accepted_count,
+            &reconciliation) != ML_STATUS_INVALID_ARGUMENT ||
+        accepted_count != 777u ||
+        memcmp(accepted, before, sizeof(accepted)) != 0 ||
+        memcmp(&reconciliation, &reconciliation_before,
+               sizeof(reconciliation)) != 0) {
+        return ML_STATUS_ERROR;
+    }
+    return ML_STATUS_OK;
+}
+
+static ml_status pipeline_test_materialize_top_dataset(void) {
+    ml_dataset_manifest_record records[PIPELINE_TEST_RECORDS];
+    ml_dataset_manifest_record accepted[PIPELINE_TEST_RECORDS];
+    ml_dataset_reconciliation reconciliation;
+    top_dataset dataset;
+    top_dataset before;
+    uint8_t prior_bytes[256];
+    size_t accepted_count = 0u;
+    size_t expected_size;
+    size_t offset;
+    size_t occurrence;
+    ml_status result = ML_STATUS_ERROR;
+    top_dataset_set_empty(&dataset);
+    if (pipeline_test_prepare_records(records) != ML_STATUS_OK ||
+        ml_dataset_build_accepted_manifest(
+            records, PIPELINE_TEST_RECORDS, accepted,
+            PIPELINE_TEST_RECORDS, &accepted_count,
+            &reconciliation) != ML_STATUS_OK ||
+        accepted_count != PIPELINE_ACCEPTED_RECORDS ||
+        ml_dataset_materialize_top_dataset(accepted, accepted_count,
+                                           &dataset) != ML_STATUS_OK) {
+        goto cleanup;
+    }
+    expected_size = (sizeof(k_train) - 1u) + (sizeof(k_near_keep) - 1u) +
+                    (sizeof(k_validation) - 1u) + (sizeof(k_test) - 1u);
+    offset = 0u;
+    if (!top_dataset_is_valid(&dataset) || dataset.n != expected_size ||
+        dataset.train_n !=
+            (sizeof(k_train) - 1u) + (sizeof(k_near_keep) - 1u) ||
+        dataset.val_n != sizeof(k_validation) - 1u ||
+        dataset.test_n != sizeof(k_test) - 1u ||
+        memcmp(dataset.tokens + offset, k_train,
+               sizeof(k_train) - 1u) != 0) {
+        goto cleanup;
+    }
+    offset += sizeof(k_train) - 1u;
+    if (memcmp(dataset.tokens + offset, k_near_keep,
+               sizeof(k_near_keep) - 1u) != 0) {
+        goto cleanup;
+    }
+    offset += sizeof(k_near_keep) - 1u;
+    if (memcmp(dataset.tokens + offset, k_validation,
+               sizeof(k_validation) - 1u) != 0) {
+        goto cleanup;
+    }
+    offset += sizeof(k_validation) - 1u;
+    if (memcmp(dataset.tokens + offset, k_test,
+               sizeof(k_test) - 1u) != 0) {
+        goto cleanup;
+    }
+    before = dataset;
+    if (dataset.n > sizeof(prior_bytes)) goto cleanup;
+    memcpy(prior_bytes, dataset.tokens, dataset.n);
+    for (occurrence = 1u; occurrence <= 5u; ++occurrence) {
+        ml_dataset_pipeline_test_fail_allocation(occurrence);
+        if (ml_dataset_materialize_top_dataset(
+                accepted, accepted_count, &dataset) != ML_STATUS_ERROR) {
+            ml_dataset_pipeline_test_reset_faults();
+            goto cleanup;
+        }
+        ml_dataset_pipeline_test_reset_faults();
+        if (memcmp(&dataset, &before, sizeof(dataset)) != 0 ||
+            memcmp(dataset.tokens, prior_bytes, dataset.n) != 0) {
+            goto cleanup;
+        }
+    }
+    if (pipeline_test_write(k_pipeline_paths[0], k_test,
+                            sizeof(k_test) - 1u) != ML_STATUS_OK ||
+        ml_dataset_materialize_top_dataset(accepted, accepted_count,
+                                           &dataset) !=
+            ML_STATUS_INVALID_STATE ||
+        memcmp(&dataset, &before, sizeof(dataset)) != 0 ||
+        memcmp(dataset.tokens, prior_bytes, dataset.n) != 0 ||
+        pipeline_test_write(k_pipeline_paths[0], k_train,
+                            sizeof(k_train) - 1u) != ML_STATUS_OK) {
+        goto cleanup;
+    }
+    result = ML_STATUS_OK;
+
+cleanup:
+    ml_dataset_pipeline_test_reset_faults();
+    top_dataset_free(&dataset);
+    return result;
+}
+
 ml_status ml_run_dataset_pipeline_tests(void) {
     ml_status status = ML_STATUS_ERROR;
     pipeline_test_cleanup();
     if (pipeline_test_policy_and_reconciliation() == ML_STATUS_OK &&
-        pipeline_test_failure_preservation() == ML_STATUS_OK) {
+        pipeline_test_failure_preservation() == ML_STATUS_OK &&
+        pipeline_test_accepted_manifest_build() == ML_STATUS_OK &&
+        pipeline_test_materialize_top_dataset() == ML_STATUS_OK) {
         status = ML_STATUS_OK;
     }
     ml_dataset_pipeline_test_reset_faults();

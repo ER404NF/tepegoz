@@ -142,3 +142,8 @@ formatting-only duplicate reasons, protects held-out splits by deterministic
 test-validation-train precedence, and reconciles every source and byte. These
 conservative rules are reproducible reference filters, not comprehensive
 language, safety, privacy, or semantic-similarity classifiers.
+Accepted outcomes can now be published as a permutation-independent canonical
+manifest and reauthenticated into a train/validation/test `top_dataset` for
+bounded experiments. That compatibility adapter streams one source at a time
+but caps the final contiguous corpus at 256 MiB; deterministic large-corpus
+shard publication remains in progress.
