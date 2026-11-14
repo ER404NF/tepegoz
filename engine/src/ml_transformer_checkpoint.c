@@ -683,6 +683,7 @@ ml_status ml_transformer_checkpoint_save(
     if (context == NULL || config == NULL || path == NULL ||
         !ml_transformer_is_valid(&context->model) ||
         !top_dataset_is_valid(&context->dataset) ||
+        context->dataset.test_n != 0u ||
         !checkpoint_config_within_limits(&context->model.config, NULL) ||
         config->arch != ML_CLI_ARCH_TRANSFORMER || config->batch <= 0 ||
         config->seed == 0u || !isfinite(config->lr) ||
@@ -758,7 +759,8 @@ ml_status ml_transformer_checkpoint_load(
     ml_status status;
     if (context == NULL || config == NULL || path == NULL ||
         !ml_transformer_is_valid(&context->model) ||
-        !top_dataset_is_valid(&context->dataset)) return ML_STATUS_INVALID_ARGUMENT;
+        !top_dataset_is_valid(&context->dataset) ||
+        context->dataset.test_n != 0u) return ML_STATUS_INVALID_ARGUMENT;
     status = checkpoint_decode(path, &metadata, &loaded_model, &loaded_adam);
     if (status != ML_STATUS_OK) return status;
     if (memcmp(&metadata.model_config, &context->model.config,

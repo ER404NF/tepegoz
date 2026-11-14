@@ -1876,10 +1876,11 @@ contract suitable for larger experiments.
 
 Current status: **IN PROGRESS**. TR10 was owner-approved on 2026-11-13, making
 TR11 dependency-eligible. The initial source audit confirmed that the existing
-pipeline has only whole-file byte loading, a contiguous train/validation split,
-and checkpoint-local content fingerprints. It has no tokenizer identity,
+pipeline began with only whole-file byte loading, a contiguous train/validation
+split, and checkpoint-local content fingerprints. It had no tokenizer identity,
 test split, manifest, bounded streaming ingestion, duplicate/contamination
-policy, or shared dataset identity contract.
+policy, or shared dataset identity contract; the verified steps below are
+closing those gaps without claiming a production corpus.
 
 | TR11 status dimension | State |
 | --- | --- |
@@ -1945,6 +1946,19 @@ cross-split contamination), and mixed tokenizer/filter identities. Constructors
 and structural-audit failures preserve outputs. Serialization, near-duplicate
 detection, content-policy filters, token reconciliation, and streaming remain
 open.
+
+Eighth verified bounded step: `top_dataset` now represents unsplit, legacy
+train/validation, and exact train/validation/test layouts. Three-way
+materialization accepts positive integer weights, rejects an overflowing weight
+sum, computes floor allocations without `n * weight` overflow or floating-point
+rounding, and assigns the exact remainder to test. Partition-selective sampling
+cannot cross split boundaries and rejects invalid metadata before RNG/output
+mutation; the existing boolean train/validation sampler remains compatible.
+Existing MLP and transformer training checkpoints intentionally reject a
+three-way context until their persisted split contract is versioned, so no
+checkpoint silently reinterprets test bytes as validation. Deterministic
+manifest-driven source materialization, serialization, and CLI connection
+remain open.
 
 Decision gate:
 

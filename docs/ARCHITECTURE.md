@@ -2047,8 +2047,9 @@ four magic bytes, eight little-endian `uint32_t` fields (format version plus the
 seven descriptor fields), and a little-endian CRC32C over the preceding 36
 bytes. Decoding requires exact length, validates the checksum and canonical
 descriptor, and preserves the prior destination on every failure. This format
-defines tokenizer identity; datasets and both training-checkpoint families carry
-it, but dataset manifests do not yet do so, so TR11 remains in progress.
+defines tokenizer identity; datasets, both training-checkpoint families, and
+canonical in-memory manifest records carry it, so identity is explicit even
+though TR11 remains in progress.
 
 `top_dataset` now owns one value-only tokenizer descriptor alongside its token
 buffer and split sizes. A successful raw-byte load installs the canonical byte
@@ -2105,6 +2106,23 @@ tokenizer and filtering version across the build, no exact duplicates, and at
 least one byte in each of train, validation, and test. This is an in-memory
 policy gate only; canonical serialization, near-duplicate detection, content
 filtering, and streaming/sharding remain open.
+
+`top_dataset` split metadata supports three canonical states: unsplit
+`(0,0,0)`, legacy train/validation `(train,val,0)`, and train/validation/test
+with all three partitions nonempty. Three-way materialization uses positive
+`uint32_t` weights whose sum must fit `uint32_t`. It calculates train and
+validation using quotient/remainder integer arithmetic, avoiding both
+floating-point platform differences and `n * weight` overflow; test receives
+the remaining tokens so counts always reconcile exactly. Sampling selects an
+explicit partition and derives windows wholly inside its `[base, base+span)`
+range. The original boolean sampler delegates to train or validation to retain
+source compatibility.
+
+This representation is not yet a persisted training-state format. Current MLP
+and transformer checkpoint entry points reject datasets with `test_n != 0`
+rather than silently storing only the old train boundary and later treating
+test data as validation. Connecting three-way materialization to training
+requires a versioned checkpoint migration and manifest-driven build identity.
 
 ## Milestone gates
 

@@ -10,7 +10,7 @@
 
 static int dataset_is_empty_for_test(const top_dataset* ds) {
     return ds != NULL && ds->tokens == NULL && ds->n == 0u &&
-           ds->train_n == 0u && ds->val_n == 0u &&
+           ds->train_n == 0u && ds->val_n == 0u && ds->test_n == 0u &&
            ds->tokenizer.version == 0u && ds->tokenizer.kind == 0u &&
            ds->tokenizer.vocab_size == 0u && ds->tokenizer.bos_token == 0u &&
            ds->tokenizer.eos_token == 0u && ds->tokenizer.pad_token == 0u &&
@@ -126,7 +126,8 @@ static ml_status top_dataset_test_split(void) {
         return ML_STATUS_ERROR;
     }
 
-    if (ds.train_n != 90u || ds.val_n != 10u || ds.train_n + ds.val_n != ds.n) {
+    if (ds.train_n != 90u || ds.val_n != 10u || ds.test_n != 0u ||
+        ds.train_n + ds.val_n != ds.n) {
         top_dataset_free(&ds);
         remove(path);
         return ML_STATUS_ERROR;
@@ -134,6 +135,60 @@ static ml_status top_dataset_test_split(void) {
 
     top_dataset_free(&ds);
     remove(path);
+    return ML_STATUS_OK;
+}
+
+static ml_status top_dataset_test_split_three(void) {
+    uint8_t tokens[11];
+    uint8_t short_tokens[2] = {0u, 1u};
+    top_dataset ds;
+    top_dataset short_ds;
+    size_t i;
+
+    for (i = 0u; i < sizeof(tokens); ++i) {
+        tokens[i] = (uint8_t)i;
+    }
+    ds.tokens = tokens;
+    ds.n = 10u;
+    ds.train_n = 0u;
+    ds.val_n = 0u;
+    ds.test_n = 0u;
+    if (ml_tokenizer_init_byte(&ds.tokenizer) != ML_STATUS_OK ||
+        top_dataset_split_three(&ds, 6u, 2u, 2u) != ML_STATUS_OK ||
+        ds.train_n != 6u || ds.val_n != 2u || ds.test_n != 2u ||
+        !top_dataset_is_valid(&ds)) {
+        return ML_STATUS_ERROR;
+    }
+    ds.n = sizeof(tokens);
+    ds.train_n = 0u;
+    ds.val_n = 0u;
+    ds.test_n = 0u;
+    if (top_dataset_split_three(&ds, 8u, 1u, 1u) != ML_STATUS_OK ||
+        ds.train_n != 8u || ds.val_n != 1u || ds.test_n != 2u) {
+        return ML_STATUS_ERROR;
+    }
+
+    if (top_dataset_split_three(&ds, 0u, 1u, 1u) !=
+            ML_STATUS_INVALID_ARGUMENT ||
+        top_dataset_split_three(&ds, UINT32_MAX, 1u, 1u) !=
+            ML_STATUS_INVALID_ARGUMENT ||
+        ds.train_n != 8u || ds.val_n != 1u || ds.test_n != 2u) {
+        return ML_STATUS_ERROR;
+    }
+
+    short_ds.tokens = short_tokens;
+    short_ds.n = sizeof(short_tokens);
+    short_ds.train_n = 0u;
+    short_ds.val_n = 0u;
+    short_ds.test_n = 0u;
+    if (ml_tokenizer_init_byte(&short_ds.tokenizer) != ML_STATUS_OK ||
+        top_dataset_split_three(&short_ds, 1u, 1u, 1u) !=
+            ML_STATUS_INVALID_ARGUMENT ||
+        short_ds.train_n != 0u || short_ds.val_n != 0u ||
+        short_ds.test_n != 0u) {
+        return ML_STATUS_ERROR;
+    }
+
     return ML_STATUS_OK;
 }
 
@@ -334,7 +389,7 @@ static ml_status top_dataset_test_invalid_inputs(void) {
 
     if (top_dataset_split(&ds, NAN) != ML_STATUS_INVALID_ARGUMENT ||
         top_dataset_split(&ds, INFINITY) != ML_STATUS_INVALID_ARGUMENT ||
-        ds.train_n != 0u || ds.val_n != 0u) {
+        ds.train_n != 0u || ds.val_n != 0u || ds.test_n != 0u) {
         top_dataset_free(&ds);
         remove(short_path);
         return ML_STATUS_ERROR;
@@ -356,6 +411,7 @@ static ml_status top_dataset_test_invalid_inputs(void) {
     /* Corrupt split metadata must be rejected before deriving an index. */
     ds.train_n = 100u;
     ds.val_n = 100u;
+    ds.test_n = 0u;
     if (top_dataset_sample_batch(&ds, &rng, 1, &batch) != ML_STATUS_INVALID_ARGUMENT) {
         top_batch_free(&batch);
         top_dataset_free(&ds);
@@ -364,6 +420,7 @@ static ml_status top_dataset_test_invalid_inputs(void) {
     }
     ds.train_n = 0u;
     ds.val_n = 0u;
+    ds.test_n = 0u;
 
     if (top_dataset_sample_batch(&ds, &rng, 1, &batch) == ML_STATUS_OK) {
         top_batch_free(&batch);
@@ -375,6 +432,115 @@ static ml_status top_dataset_test_invalid_inputs(void) {
     top_batch_free(&batch);
     top_dataset_free(&ds);
     remove(short_path);
+    return ML_STATUS_OK;
+}
+
+static ml_status top_dataset_test_three_way_sampling(void) {
+    uint8_t tokens[32];
+    top_dataset ds;
+    top_batch_u8 batch;
+    ml_rng rng;
+    uint32_t state_before;
+    int row;
+
+    for (row = 0; row < (int)sizeof(tokens); ++row) {
+        tokens[row] = (uint8_t)row;
+    }
+    ds.tokens = tokens;
+    ds.n = sizeof(tokens);
+    ds.train_n = 0u;
+    ds.val_n = 0u;
+    ds.test_n = 0u;
+    top_batch_set_empty(&batch);
+    ml_rng_reset(&rng);
+    if (ml_tokenizer_init_byte(&ds.tokenizer) != ML_STATUS_OK ||
+        top_dataset_split_three(&ds, 2u, 1u, 1u) != ML_STATUS_OK ||
+        ds.train_n != 16u || ds.val_n != 8u || ds.test_n != 8u ||
+        top_batch_alloc(&batch, 16, 2) != ML_STATUS_OK ||
+        !ml_rng_seed(&rng, 17u)) {
+        top_batch_free(&batch);
+        return ML_STATUS_ERROR;
+    }
+
+    if (top_dataset_sample_batch_from_partition(
+            &ds, &rng, TOP_DATASET_PARTITION_TRAIN, &batch) != ML_STATUS_OK) {
+        top_batch_free(&batch);
+        return ML_STATUS_ERROR;
+    }
+    for (row = 0; row < batch.B; ++row) {
+        if (batch.x[(size_t)row * 2u] >= 14u ||
+            batch.x[(size_t)row * 2u + 1u] !=
+                (uint8_t)(batch.x[(size_t)row * 2u] + 1u) ||
+            batch.y[row] != (uint8_t)(batch.x[(size_t)row * 2u] + 2u)) {
+            top_batch_free(&batch);
+            return ML_STATUS_ERROR;
+        }
+    }
+
+    if (top_dataset_sample_batch_from_partition(
+            &ds, &rng, TOP_DATASET_PARTITION_VALIDATION, &batch) != ML_STATUS_OK) {
+        top_batch_free(&batch);
+        return ML_STATUS_ERROR;
+    }
+    for (row = 0; row < batch.B; ++row) {
+        if (batch.x[(size_t)row * 2u] < 16u ||
+            batch.x[(size_t)row * 2u] >= 22u ||
+            batch.x[(size_t)row * 2u + 1u] !=
+                (uint8_t)(batch.x[(size_t)row * 2u] + 1u) ||
+            batch.y[row] != (uint8_t)(batch.x[(size_t)row * 2u] + 2u) ||
+            batch.y[row] >= 24u) {
+            top_batch_free(&batch);
+            return ML_STATUS_ERROR;
+        }
+    }
+
+    if (top_dataset_sample_batch_from_partition(
+            &ds, &rng, TOP_DATASET_PARTITION_TEST, &batch) != ML_STATUS_OK) {
+        top_batch_free(&batch);
+        return ML_STATUS_ERROR;
+    }
+    for (row = 0; row < batch.B; ++row) {
+        if (batch.x[(size_t)row * 2u] < 24u ||
+            batch.x[(size_t)row * 2u] >= 30u ||
+            batch.x[(size_t)row * 2u + 1u] !=
+                (uint8_t)(batch.x[(size_t)row * 2u] + 1u) ||
+            batch.y[row] != (uint8_t)(batch.x[(size_t)row * 2u] + 2u) ||
+            batch.y[row] > 31u) {
+            top_batch_free(&batch);
+            return ML_STATUS_ERROR;
+        }
+    }
+
+    state_before = rng.state;
+    memset(batch.x, 0xa5, (size_t)batch.B * (size_t)batch.ctx);
+    memset(batch.y, 0xa5, (size_t)batch.B);
+    ds.test_n = 7u;
+    if (top_dataset_sample_batch_from_partition(
+            &ds, &rng, TOP_DATASET_PARTITION_TEST, &batch) !=
+            ML_STATUS_INVALID_ARGUMENT ||
+        rng.state != state_before || batch.x[0] != 0xa5u || batch.y[0] != 0xa5u) {
+        top_batch_free(&batch);
+        return ML_STATUS_ERROR;
+    }
+    ds.test_n = 8u;
+    if (top_dataset_sample_batch_from_partition(
+            &ds, &rng, (top_dataset_partition)3, &batch) !=
+            ML_STATUS_INVALID_ARGUMENT ||
+        rng.state != state_before || batch.x[0] != 0xa5u || batch.y[0] != 0xa5u) {
+        top_batch_free(&batch);
+        return ML_STATUS_ERROR;
+    }
+
+    if (top_dataset_split(&ds, 0.75) != ML_STATUS_OK || ds.test_n != 0u ||
+        top_dataset_sample_batch_from_partition(
+            &ds, &rng, TOP_DATASET_PARTITION_TEST, &batch) !=
+            ML_STATUS_INVALID_ARGUMENT ||
+        rng.state != state_before || batch.x[0] != 0xa5u || batch.y[0] != 0xa5u) {
+        top_batch_free(&batch);
+        return ML_STATUS_ERROR;
+    }
+
+    top_batch_free(&batch);
     return ML_STATUS_OK;
 }
 
@@ -473,6 +639,7 @@ static ml_status top_dataset_test_sampling_rejects_modulo_remainder(void) {
     ds.n = 11u;
     ds.train_n = 0u;
     ds.val_n = 0u;
+    ds.test_n = 0u;
     if (ml_tokenizer_init_byte(&ds.tokenizer) != ML_STATUS_OK) {
         return ML_STATUS_ERROR;
     }
@@ -513,6 +680,7 @@ static ml_status top_dataset_test_sampling_rejects_overlapping_storage(void) {
     ds.n = 4u;
     ds.train_n = 0u;
     ds.val_n = 0u;
+    ds.test_n = 0u;
     if (ml_tokenizer_init_byte(&ds.tokenizer) != ML_STATUS_OK) {
         return ML_STATUS_ERROR;
     }
@@ -568,6 +736,7 @@ static ml_status top_dataset_test_sampling_rejects_overlapping_storage(void) {
     alias_ds.n = sizeof(rng_buffer_alias.bytes);
     alias_ds.train_n = 0u;
     alias_ds.val_n = 0u;
+    alias_ds.test_n = 0u;
     if (ml_tokenizer_init_byte(&alias_ds.tokenizer) != ML_STATUS_OK) {
         return ML_STATUS_ERROR;
     }
@@ -598,6 +767,7 @@ static ml_status top_dataset_test_sampling_rejects_overlapping_storage(void) {
     alias_ds.n = sizeof(alias_ds);
     alias_ds.train_n = 0u;
     alias_ds.val_n = 0u;
+    alias_ds.test_n = 0u;
     if (ml_tokenizer_init_byte(&alias_ds.tokenizer) != ML_STATUS_OK) {
         return ML_STATUS_ERROR;
     }
@@ -640,6 +810,11 @@ ml_status top_run_dataset_tests(void) {
         return ML_STATUS_ERROR;
     }
 
+    if (top_dataset_test_split_three() != ML_STATUS_OK) {
+        ml_print_test_summary("top_dataset split-three", ML_STATUS_ERROR);
+        return ML_STATUS_ERROR;
+    }
+
     if (top_dataset_test_batch_alloc_free() != ML_STATUS_OK) {
         ml_print_test_summary("top_dataset batch-alloc-free", ML_STATUS_ERROR);
         return ML_STATUS_ERROR;
@@ -667,6 +842,11 @@ ml_status top_run_dataset_tests(void) {
 
     if (top_dataset_test_validation_sampling() != ML_STATUS_OK) {
         ml_print_test_summary("top_dataset validation-sampling", ML_STATUS_ERROR);
+        return ML_STATUS_ERROR;
+    }
+
+    if (top_dataset_test_three_way_sampling() != ML_STATUS_OK) {
+        ml_print_test_summary("top_dataset three-way-sampling", ML_STATUS_ERROR);
         return ML_STATUS_ERROR;
     }
 

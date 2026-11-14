@@ -18,15 +18,17 @@
  * n:
  * - Total number of byte tokens.
  *
- * train_n / val_n:
+ * train_n / val_n / test_n:
  * - Deterministic split sizes.
- * - If both are 0, sampling treats the full dataset as train data.
+ * - If all are 0, sampling treats the full dataset as train data.
+ * - Legacy two-way splits have test_n == 0.
  */
 typedef struct {
     uint8_t* tokens;
     size_t n;
     size_t train_n;
     size_t val_n;
+    size_t test_n;
     /* Canonical identity for tokens. Empty when the dataset is empty. */
     ml_tokenizer tokenizer;
 } top_dataset;
@@ -52,7 +54,8 @@ typedef struct {
 void top_dataset_set_empty(top_dataset* ds);
 /*
  * Accepts either the exact empty state or a non-empty allocation with a
- * canonical tokenizer and either no split or one exact train/validation split.
+ * canonical tokenizer and either no split, one exact train/validation split,
+ * or one exact train/validation/test split. Every populated split is nonempty.
  */
 int top_dataset_is_valid(const top_dataset* ds);
 /*
@@ -65,6 +68,22 @@ int top_dataset_is_valid(const top_dataset* ds);
 ml_status top_dataset_load_bytes(top_dataset* ds, const char* path);
 void top_dataset_free(top_dataset* ds);
 ml_status top_dataset_split(top_dataset* ds, double train_frac);
+/*
+ * Materialize a deterministic three-way split from positive integer weights.
+ * The weight sum must fit uint32_t. Train and validation use exact integer
+ * floors without n*weight overflow; test receives the remaining tokens so the
+ * three sizes sum exactly to n. Rejection preserves the prior split metadata.
+ */
+ml_status top_dataset_split_three(top_dataset* ds,
+                                  uint32_t train_weight,
+                                  uint32_t validation_weight,
+                                  uint32_t test_weight);
+
+typedef enum {
+    TOP_DATASET_PARTITION_TRAIN = 0,
+    TOP_DATASET_PARTITION_VALIDATION = 1,
+    TOP_DATASET_PARTITION_TEST = 2
+} top_dataset_partition;
 
 void top_batch_set_empty(top_batch_u8* batch);
 /*
@@ -86,5 +105,15 @@ ml_status top_dataset_sample_batch(const top_dataset* ds,
                                    ml_rng* rng,
                                    int is_train,
                                    top_batch_u8* out_batch);
+
+/*
+ * Split-selective form of top_dataset_sample_batch. The selected partition
+ * must exist and contain at least ctx + 1 tokens. Structural validation occurs
+ * before RNG or output mutation.
+ */
+ml_status top_dataset_sample_batch_from_partition(const top_dataset* ds,
+                                                  ml_rng* rng,
+                                                  top_dataset_partition partition,
+                                                  top_batch_u8* out_batch);
 
 #endif

@@ -113,6 +113,7 @@ ml_status ml_train_save_checkpoint(const ml_train_context* tc, const ml_cli_conf
     size_t tokenizer_size = 0u;
     if (tc == NULL || cfg == NULL || path == NULL || !ml_model_is_valid(&tc->model) ||
         !top_dataset_is_valid(&tc->dataset) || tc->dataset.tokens == NULL ||
+        tc->dataset.test_n != 0u ||
         tc->train_rng.is_seeded != 1 || tc->eval_rng.is_seeded != 1 ||
         !tc->train_rng.state || !tc->train_rng.initial_seed || !tc->eval_rng.state || !tc->eval_rng.initial_seed ||
         ml_cli_validate_training_numeric(cfg) != ML_STATUS_OK) return ML_STATUS_INVALID_ARGUMENT;
@@ -161,6 +162,7 @@ ml_status ml_train_restore_checkpoint(ml_train_context* tc, const ml_cli_config*
     if (tc == NULL || cfg == NULL || extension == NULL ||
         extension_bytes < sizeof(uint32_t) * 2u ||
         !ml_model_is_valid(&tc->model) || !top_dataset_is_valid(&tc->dataset) ||
+        tc->dataset.test_n != 0u ||
         tc->dataset.tokens == NULL) return ML_STATUS_INVALID_ARGUMENT;
     memset(&h, 0, sizeof(h));
     memcpy(&h, extension,

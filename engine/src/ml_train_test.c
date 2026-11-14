@@ -19,6 +19,7 @@ static int train_context_is_empty_for_test(const ml_train_context* tc) {
     return tc != NULL &&
            tc->dataset.tokens == NULL && tc->dataset.n == 0u &&
            tc->dataset.train_n == 0u && tc->dataset.val_n == 0u &&
+           tc->dataset.test_n == 0u &&
            tc->train_rng.state == 0u && tc->train_rng.initial_seed == 0u && tc->train_rng.is_seeded == 0 &&
            tc->eval_rng.state == 0u && tc->eval_rng.initial_seed == 0u && tc->eval_rng.is_seeded == 0 &&
            tc->model.ctx == 0 && tc->model.d_embed == 0 && tc->model.h_dim == 0 &&
@@ -1250,6 +1251,13 @@ static ml_status train_test_checkpoint_rejects_invalid_tokenizer(void) {
     make_default_cfg(&cfg, data_path);
     cfg.ckpt_path = checkpoint_path;
     if (ml_train_setup(&tc, &cfg) != ML_STATUS_OK) goto cleanup;
+    tc.dataset.train_n -= 1u;
+    tc.dataset.test_n = 1u;
+    if (!top_dataset_is_valid(&tc.dataset) ||
+        ml_train_save_checkpoint(&tc, &cfg, checkpoint_path) !=
+            ML_STATUS_INVALID_ARGUMENT) goto cleanup;
+    tc.dataset.train_n += tc.dataset.test_n;
+    tc.dataset.test_n = 0u;
     tc.dataset.tokenizer.kind = ML_TOKENIZER_KIND_EMPTY;
     if (ml_train_save_checkpoint(&tc, &cfg, checkpoint_path) !=
         ML_STATUS_INVALID_ARGUMENT) goto cleanup;

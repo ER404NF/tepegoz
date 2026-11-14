@@ -1127,6 +1127,14 @@ static ml_status runtime_test_checkpoint_roundtrip(void) {
     saved_value = context.model.token_embedding.data[0];
     saved_rng = context.train_rng;
     (void)remove(path);
+    context.dataset.train_n -= 1u;
+    context.dataset.test_n = 1u;
+    if (!top_dataset_is_valid(&context.dataset) ||
+        ml_transformer_checkpoint_save(&context, &config, path) !=
+            ML_STATUS_INVALID_ARGUMENT ||
+        !runtime_no_checkpoint_temporary_files(path)) goto done;
+    context.dataset.train_n += context.dataset.test_n;
+    context.dataset.test_n = 0u;
     context.dataset.tokenizer.kind = ML_TOKENIZER_KIND_EMPTY;
     if (ml_transformer_checkpoint_save(&context, &config, path) !=
             ML_STATUS_INVALID_ARGUMENT ||

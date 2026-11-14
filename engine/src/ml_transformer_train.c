@@ -51,6 +51,7 @@ static int ml_transformer_train_context_is_valid(
         context->dataset.tokens == NULL ||
         context->dataset.n == 0u || context->dataset.train_n == 0u ||
         context->dataset.val_n == 0u ||
+        context->dataset.test_n != 0u ||
         context->dataset.train_n > context->dataset.n ||
         context->dataset.val_n != context->dataset.n - context->dataset.train_n ||
         !ml_transformer_rng_is_valid(&context->train_rng) ||

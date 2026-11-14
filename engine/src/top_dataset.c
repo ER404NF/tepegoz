@@ -17,6 +17,7 @@ void top_dataset_set_empty(top_dataset* ds) {
     ds->n = 0;
     ds->train_n = 0;
     ds->val_n = 0;
+    ds->test_n = 0;
     ml_tokenizer_set_empty(&ds->tokenizer);
 }
 
@@ -26,6 +27,7 @@ int top_dataset_is_valid(const top_dataset* ds) {
     }
     if (ds->tokens == NULL) {
         return ds->n == 0u && ds->train_n == 0u && ds->val_n == 0u &&
+               ds->test_n == 0u &&
                ds->tokenizer.version == 0u && ds->tokenizer.kind == 0u &&
                ds->tokenizer.vocab_size == 0u && ds->tokenizer.bos_token == 0u &&
                ds->tokenizer.eos_token == 0u && ds->tokenizer.pad_token == 0u &&
@@ -34,11 +36,14 @@ int top_dataset_is_valid(const top_dataset* ds) {
     if (ds->n == 0u || !ml_tokenizer_is_valid(&ds->tokenizer)) {
         return 0;
     }
-    if (ds->train_n == 0u && ds->val_n == 0u) {
+    if (ds->train_n == 0u && ds->val_n == 0u && ds->test_n == 0u) {
         return 1;
     }
-    return ds->train_n > 0u && ds->val_n > 0u &&
-           ds->train_n < ds->n && ds->val_n == ds->n - ds->train_n;
+    if (ds->train_n == 0u || ds->val_n == 0u || ds->train_n >= ds->n ||
+        ds->val_n > ds->n - ds->train_n) {
+        return 0;
+    }
+    return ds->test_n == ds->n - ds->train_n - ds->val_n;
 }
 
 ml_status top_dataset_load_bytes(top_dataset* ds, const char* path) {
@@ -106,6 +111,7 @@ ml_status top_dataset_load_bytes(top_dataset* ds, const char* path) {
     ds->n = (size_t)file_size;
     ds->train_n = 0;
     ds->val_n = 0;
+    ds->test_n = 0;
     if (ml_tokenizer_init_byte(&ds->tokenizer) != ML_STATUS_OK) {
         top_dataset_free(ds);
         return ML_STATUS_ERROR;
@@ -146,7 +152,49 @@ ml_status top_dataset_split(top_dataset* ds, double train_frac) {
 
     ds->train_n = train_n;
     ds->val_n = ds->n - train_n;
+    ds->test_n = 0u;
 
+    return ML_STATUS_OK;
+}
+
+ml_status top_dataset_split_three(top_dataset* ds,
+                                  uint32_t train_weight,
+                                  uint32_t validation_weight,
+                                  uint32_t test_weight) {
+    uint64_t total_weight;
+    size_t quotient;
+    uint64_t remainder;
+    size_t train_n;
+    size_t validation_n;
+    size_t test_n;
+
+    if (ds == NULL || !top_dataset_is_valid(ds) || ds->tokens == NULL ||
+        train_weight == 0u || validation_weight == 0u || test_weight == 0u) {
+        return ML_STATUS_INVALID_ARGUMENT;
+    }
+
+    total_weight = (uint64_t)train_weight + (uint64_t)validation_weight +
+                   (uint64_t)test_weight;
+    if (total_weight > (uint64_t)UINT32_MAX) {
+        return ML_STATUS_INVALID_ARGUMENT;
+    }
+
+    quotient = ds->n / (size_t)total_weight;
+    remainder = (uint64_t)(ds->n % (size_t)total_weight);
+    train_n = quotient * (size_t)train_weight +
+              (size_t)((remainder * (uint64_t)train_weight) / total_weight);
+    validation_n = quotient * (size_t)validation_weight +
+                   (size_t)((remainder * (uint64_t)validation_weight) /
+                            total_weight);
+    test_n = ds->n - train_n - validation_n;
+
+    if (train_n == 0u || validation_n == 0u || test_n == 0u) {
+        return ML_STATUS_INVALID_ARGUMENT;
+    }
+
+    ds->train_n = train_n;
+    ds->val_n = validation_n;
+    ds->test_n = test_n;
     return ML_STATUS_OK;
 }
 
@@ -320,10 +368,10 @@ static ml_status top_dataset_uniform_offset(ml_rng* rng,
 #endif
 }
 
-ml_status top_dataset_sample_batch(const top_dataset* ds,
-                                   ml_rng* rng,
-                                   int is_train,
-                                   top_batch_u8* out_batch) {
+ml_status top_dataset_sample_batch_from_partition(const top_dataset* ds,
+                                                  ml_rng* rng,
+                                                  top_dataset_partition partition,
+                                                  top_batch_u8* out_batch) {
     size_t base;
     size_t span;
     size_t valid_start_count;
@@ -334,7 +382,9 @@ ml_status top_dataset_sample_batch(const top_dataset* ds,
         return ML_STATUS_INVALID_ARGUMENT;
     }
 
-    if (is_train != 0 && is_train != 1) {
+    if (partition != TOP_DATASET_PARTITION_TRAIN &&
+        partition != TOP_DATASET_PARTITION_VALIDATION &&
+        partition != TOP_DATASET_PARTITION_TEST) {
         return ML_STATUS_INVALID_ARGUMENT;
     }
 
@@ -355,16 +405,22 @@ ml_status top_dataset_sample_batch(const top_dataset* ds,
         return ML_STATUS_INVALID_ARGUMENT;
     }
 
-    if (is_train) {
+    if (partition == TOP_DATASET_PARTITION_TRAIN) {
         base = 0;
         span = ds->train_n > 0 ? ds->train_n : ds->n;
-    } else {
+    } else if (partition == TOP_DATASET_PARTITION_VALIDATION) {
         if (ds->train_n == 0 || ds->val_n == 0) {
             return ML_STATUS_INVALID_ARGUMENT;
         }
 
         base = ds->train_n;
         span = ds->val_n;
+    } else {
+        if (ds->test_n == 0u) {
+            return ML_STATUS_INVALID_ARGUMENT;
+        }
+        base = ds->train_n + ds->val_n;
+        span = ds->test_n;
     }
 
     if (span <= (size_t)out_batch->ctx) {
@@ -392,4 +448,18 @@ ml_status top_dataset_sample_batch(const top_dataset* ds,
     }
 
     return ML_STATUS_OK;
+}
+
+ml_status top_dataset_sample_batch(const top_dataset* ds,
+                                   ml_rng* rng,
+                                   int is_train,
+                                   top_batch_u8* out_batch) {
+    if (is_train != 0 && is_train != 1) {
+        return ML_STATUS_INVALID_ARGUMENT;
+    }
+    return top_dataset_sample_batch_from_partition(
+        ds, rng,
+        is_train ? TOP_DATASET_PARTITION_TRAIN :
+                   TOP_DATASET_PARTITION_VALIDATION,
+        out_batch);
 }
