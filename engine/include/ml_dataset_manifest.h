@@ -13,6 +13,9 @@
 #define ML_DATASET_FILTER_VERSION 1u
 #define ML_DATASET_MANIFEST_RECORD_FORMAT_VERSION 1u
 #define ML_DATASET_MANIFEST_RECORD_SERIALIZED_SIZE 1388u
+#define ML_DATASET_MANIFEST_FORMAT_VERSION 1u
+#define ML_DATASET_MANIFEST_HEADER_SIZE 24u
+#define ML_DATASET_MANIFEST_FOOTER_SIZE ML_SHA256_DIGEST_SIZE
 
 typedef enum {
     ML_DATASET_SPLIT_TRAIN = 1,
@@ -62,6 +65,35 @@ ml_status ml_dataset_manifest_record_serialize(
 
 ml_status ml_dataset_manifest_record_deserialize(
     ml_dataset_manifest_record* output,
+    const uint8_t* input,
+    size_t input_size);
+
+/* Compute 24 + record_count*1388 + 32 with checked size_t arithmetic. */
+ml_status ml_dataset_manifest_serialized_size(size_t record_count,
+                                              size_t* output_size);
+
+/*
+ * Canonical TEZM v1 container. The input must pass manifest policy validation.
+ * Records are emitted in ascending source-byte order, independent of caller
+ * order, and a SHA-256 footer authenticates the header plus encoded records.
+ * All input/output ranges must be disjoint. Failure preserves output and size.
+ */
+ml_status ml_dataset_manifest_serialize(
+    const ml_dataset_manifest_record* records,
+    size_t record_count,
+    uint8_t* output,
+    size_t output_capacity,
+    size_t* output_size);
+
+/*
+ * Decode a canonical, policy-valid TEZM v1 container into caller storage.
+ * record_capacity is measured in records. Failure preserves every output
+ * record and output_count; success publishes records in canonical source order.
+ */
+ml_status ml_dataset_manifest_deserialize(
+    ml_dataset_manifest_record* output_records,
+    size_t record_capacity,
+    size_t* output_count,
     const uint8_t* input,
     size_t input_size);
 

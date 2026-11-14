@@ -1968,6 +1968,16 @@ length decoding reject aliases and preserve destinations on failure. A whole-
 manifest container, canonical record ordering, atomic file publication, and CLI
 connection remain open.
 
+Tenth verified bounded step: the `TEZM` v1 whole-manifest container canonicalizes
+record order by source identifier, records its count and record-codec size, and
+binds the header plus every `TEZR` record with a SHA-256 footer. Serialization is
+identical for input permutations that describe the same accepted records.
+Decoding verifies exact size, container identity, strict canonical ordering,
+every record checksum, consistent tokenizer/filter identity, nonempty three-way
+coverage, and absence of exact duplicates before modifying caller storage.
+Transactional file publication, manifest-driven materialization, and CLI
+connection remain open.
+
 Decision gate:
 
 - Compare byte-level tokens with a versioned subword tokenizer using compression

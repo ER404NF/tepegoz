@@ -130,5 +130,6 @@ metadata and sampling also support deterministic integer-weighted train/
 validation/test partitions without cross-boundary windows. Existing training
 checkpoints remain two-way and reject three-way state until a versioned
 persistence migration is implemented. Individual manifest records have a
-portable checksummed `TEZR` v1 encoding; whole-manifest ordering and file
-publication are still in progress.
+portable checksummed `TEZR` v1 encoding. The `TEZM` v1 container source-sorts
+records canonically and binds the complete accepted manifest with SHA-256;
+transactional manifest file publication remains in progress.

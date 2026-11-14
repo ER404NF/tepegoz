@@ -5,6 +5,11 @@
 
 #include "ml_dataset_manifest.h"
 
+#define MANIFEST_TEST_CONTAINER_SIZE \
+    (ML_DATASET_MANIFEST_HEADER_SIZE + \
+     3u * ML_DATASET_MANIFEST_RECORD_SERIALIZED_SIZE + \
+     ML_DATASET_MANIFEST_FOOTER_SIZE)
+
 static int manifest_record_is_empty(const ml_dataset_manifest_record* record) {
     ml_dataset_manifest_record empty;
     ml_dataset_manifest_record_set_empty(&empty);
@@ -315,12 +320,147 @@ static ml_status manifest_test_audit_failure_preserves_output(void) {
     return ML_STATUS_OK;
 }
 
+static ml_status manifest_test_container_codec(void) {
+    static const uint8_t train_data[] = { 't', 'r', 'a', 'i', 'n' };
+    static const uint8_t validation_data[] = { 'v', 'a', 'l' };
+    static const uint8_t test_data[] = { 't', 'e', 's', 't' };
+    ml_tokenizer tokenizer;
+    ml_dataset_manifest_record records[3];
+    ml_dataset_manifest_record permuted[3];
+    ml_dataset_manifest_record decoded[3];
+    ml_dataset_manifest_record decoded_before[3];
+    ml_dataset_manifest_record invalid[3];
+    uint8_t encoded[MANIFEST_TEST_CONTAINER_SIZE];
+    uint8_t repeated[MANIFEST_TEST_CONTAINER_SIZE];
+    uint8_t corrupt[MANIFEST_TEST_CONTAINER_SIZE];
+    uint8_t unchanged[MANIFEST_TEST_CONTAINER_SIZE];
+    size_t encoded_size = 0u;
+    size_t repeated_size = 0u;
+    size_t decoded_count = 0u;
+    size_t preserved_size = 777u;
+
+    if (ml_dataset_manifest_serialized_size(SIZE_MAX, &preserved_size) !=
+            ML_STATUS_INVALID_ARGUMENT ||
+        preserved_size != 777u) {
+        return ML_STATUS_ERROR;
+    }
+
+    if (ml_tokenizer_init_byte(&tokenizer) != ML_STATUS_OK ||
+        ml_dataset_manifest_record_from_bytes(
+            &records[0], "z://train", "authorized", train_data,
+            sizeof(train_data), &tokenizer, ML_DATASET_FILTER_VERSION,
+            ML_DATASET_SPLIT_TRAIN) != ML_STATUS_OK ||
+        ml_dataset_manifest_record_from_bytes(
+            &records[1], "a://validation", "authorized", validation_data,
+            sizeof(validation_data), &tokenizer, ML_DATASET_FILTER_VERSION,
+            ML_DATASET_SPLIT_VALIDATION) != ML_STATUS_OK ||
+        ml_dataset_manifest_record_from_bytes(
+            &records[2], "m://test", "authorized", test_data,
+            sizeof(test_data), &tokenizer, ML_DATASET_FILTER_VERSION,
+            ML_DATASET_SPLIT_TEST) != ML_STATUS_OK) {
+        return ML_STATUS_ERROR;
+    }
+    permuted[0] = records[2];
+    permuted[1] = records[0];
+    permuted[2] = records[1];
+    if (ml_dataset_manifest_serialize(
+            records, 3u, encoded, sizeof(encoded), &encoded_size) !=
+            ML_STATUS_OK ||
+        ml_dataset_manifest_serialize(
+            permuted, 3u, repeated, sizeof(repeated), &repeated_size) !=
+            ML_STATUS_OK ||
+        encoded_size != MANIFEST_TEST_CONTAINER_SIZE ||
+        repeated_size != MANIFEST_TEST_CONTAINER_SIZE ||
+        memcmp(encoded, repeated, sizeof(encoded)) != 0 ||
+        memcmp(encoded, "TEZM", 4u) != 0 ||
+        manifest_test_get_u32_le(encoded + 4u) !=
+            ML_DATASET_MANIFEST_FORMAT_VERSION ||
+        manifest_test_get_u32_le(encoded + 16u) !=
+            ML_DATASET_MANIFEST_RECORD_SERIALIZED_SIZE ||
+        ml_dataset_manifest_deserialize(decoded, 3u, &decoded_count,
+                                        encoded, sizeof(encoded)) !=
+            ML_STATUS_OK ||
+        decoded_count != 3u ||
+        memcmp(&decoded[0], &records[1], sizeof(records[1])) != 0 ||
+        memcmp(&decoded[1], &records[2], sizeof(records[2])) != 0 ||
+        memcmp(&decoded[2], &records[0], sizeof(records[0])) != 0) {
+        return ML_STATUS_ERROR;
+    }
+
+    invalid[0] = records[0];
+    invalid[1] = records[1];
+    invalid[2] = records[2];
+    invalid[2].byte_size = invalid[0].byte_size;
+    memcpy(invalid[2].sha256, invalid[0].sha256, ML_SHA256_DIGEST_SIZE);
+    memset(repeated, 0xa5, sizeof(repeated));
+    memcpy(unchanged, repeated, sizeof(unchanged));
+    repeated_size = 777u;
+    if (ml_dataset_manifest_serialize(
+            invalid, 3u, repeated, sizeof(repeated), &repeated_size) !=
+            ML_STATUS_INVALID_STATE ||
+        repeated_size != 777u ||
+        memcmp(repeated, unchanged, sizeof(repeated)) != 0) {
+        return ML_STATUS_ERROR;
+    }
+
+    memset(decoded, 0xa5, sizeof(decoded));
+    memcpy(decoded_before, decoded, sizeof(decoded));
+    decoded_count = 777u;
+    if (ml_dataset_manifest_deserialize(decoded, 2u, &decoded_count,
+                                        encoded, sizeof(encoded)) !=
+            ML_STATUS_INVALID_ARGUMENT ||
+        decoded_count != 777u ||
+        memcmp(decoded, decoded_before, sizeof(decoded)) != 0) {
+        return ML_STATUS_ERROR;
+    }
+
+    memcpy(corrupt, encoded, sizeof(corrupt));
+    corrupt[20] = 1u;
+    if (ml_dataset_manifest_deserialize(decoded, 3u, &decoded_count,
+                                        corrupt, sizeof(corrupt)) !=
+            ML_STATUS_INVALID_ARGUMENT ||
+        decoded_count != 777u ||
+        memcmp(decoded, decoded_before, sizeof(decoded)) != 0) {
+        return ML_STATUS_ERROR;
+    }
+    memcpy(corrupt, encoded, sizeof(corrupt));
+    corrupt[ML_DATASET_MANIFEST_HEADER_SIZE + 16u] ^= 1u;
+    if (ml_dataset_manifest_deserialize(decoded, 3u, &decoded_count,
+                                        corrupt, sizeof(corrupt)) !=
+            ML_STATUS_INVALID_ARGUMENT ||
+        decoded_count != 777u ||
+        memcmp(decoded, decoded_before, sizeof(decoded)) != 0) {
+        return ML_STATUS_ERROR;
+    }
+    memcpy(corrupt, encoded, sizeof(corrupt));
+    corrupt[sizeof(corrupt) - 1u] ^= 1u;
+    if (ml_dataset_manifest_deserialize(decoded, 3u, &decoded_count,
+                                        corrupt, sizeof(corrupt)) !=
+            ML_STATUS_INVALID_ARGUMENT ||
+        decoded_count != 777u ||
+        memcmp(decoded, decoded_before, sizeof(decoded)) != 0 ||
+        ml_dataset_manifest_deserialize(decoded, 3u, &decoded_count,
+                                        encoded, sizeof(encoded) - 1u) !=
+            ML_STATUS_INVALID_ARGUMENT ||
+        decoded_count != 777u ||
+        memcmp(decoded, decoded_before, sizeof(decoded)) != 0 ||
+        ml_dataset_manifest_deserialize(decoded, 3u, &decoded_count,
+                                        encoded, sizeof(encoded) + 1u) !=
+            ML_STATUS_INVALID_ARGUMENT ||
+        decoded_count != 777u ||
+        memcmp(decoded, decoded_before, sizeof(decoded)) != 0) {
+        return ML_STATUS_ERROR;
+    }
+    return ML_STATUS_OK;
+}
+
 ml_status ml_run_dataset_manifest_tests(void) {
     if (manifest_test_record_construction() != ML_STATUS_OK ||
         manifest_test_rejects_invalid_transactionally() != ML_STATUS_OK ||
         manifest_test_record_codec() != ML_STATUS_OK ||
         manifest_test_audit_and_contamination() != ML_STATUS_OK ||
-        manifest_test_audit_failure_preserves_output() != ML_STATUS_OK) {
+        manifest_test_audit_failure_preserves_output() != ML_STATUS_OK ||
+        manifest_test_container_codec() != ML_STATUS_OK) {
         printf("[FAIL] dataset manifest tests\n");
         return ML_STATUS_ERROR;
     }

@@ -2135,6 +2135,18 @@ split. This codec intentionally handles one record only; a subsequent container
 must define canonical record order, manifest identity, and transactional file
 publication without conflating those policies with row encoding.
 
+The whole-manifest `TEZM` v1 container adds a 24-byte header containing magic,
+version, record count, fixed record size, and zero flags. It emits accepted
+records in ascending source-byte order using an allocation-free selection pass,
+so caller order does not affect identity. A 32-byte SHA-256 footer covers the
+header and all `TEZR` bytes. Decoding is two-pass: the first pass verifies the
+container digest, every record, strict ordering, shared build identity, exact-
+duplicate exclusion, and nonempty train/validation/test coverage; only the
+second pass publishes records to caller storage. This O(n^2) reference path is
+chosen for bounded, allocation-free transactional behavior. Large-scale
+manifests will require a separately profiled streaming/indexed design rather
+than weakening this canonical contract.
+
 ## Milestone gates
 
 `ml_milestone_gate.c` prints a PASS/FAIL report per milestone. Each gate

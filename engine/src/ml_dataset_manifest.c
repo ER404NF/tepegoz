@@ -206,6 +206,216 @@ ml_status ml_dataset_manifest_record_deserialize(
     return ML_STATUS_OK;
 }
 
+ml_status ml_dataset_manifest_serialized_size(size_t record_count,
+                                              size_t* output_size) {
+    size_t size;
+    if (output_size == NULL || record_count == 0u ||
+        record_count >
+            (SIZE_MAX - ML_DATASET_MANIFEST_HEADER_SIZE -
+             ML_DATASET_MANIFEST_FOOTER_SIZE) /
+                ML_DATASET_MANIFEST_RECORD_SERIALIZED_SIZE) {
+        return ML_STATUS_INVALID_ARGUMENT;
+    }
+    size = ML_DATASET_MANIFEST_HEADER_SIZE +
+           record_count * ML_DATASET_MANIFEST_RECORD_SERIALIZED_SIZE +
+           ML_DATASET_MANIFEST_FOOTER_SIZE;
+    if ((uint64_t)size > UINT64_MAX / 8u) {
+        return ML_STATUS_INVALID_ARGUMENT;
+    }
+    *output_size = size;
+    return ML_STATUS_OK;
+}
+
+ml_status ml_dataset_manifest_serialize(
+    const ml_dataset_manifest_record* records,
+    size_t record_count,
+    uint8_t* output,
+    size_t output_capacity,
+    size_t* output_size) {
+    ml_dataset_manifest_audit audit;
+    uint8_t record_bytes[ML_DATASET_MANIFEST_RECORD_SERIALIZED_SIZE];
+    uint8_t digest[ML_SHA256_DIGEST_SIZE];
+    const char* previous_source = NULL;
+    size_t required_size;
+    size_t record_size;
+    size_t position;
+    size_t i;
+    if (records == NULL || output == NULL || output_size == NULL ||
+        ml_dataset_manifest_serialized_size(record_count, &required_size) !=
+            ML_STATUS_OK ||
+        output_capacity < required_size ||
+        record_count > SIZE_MAX / sizeof(*records) ||
+        manifest_ranges_overlap(records, record_count * sizeof(*records),
+                                output, output_capacity) ||
+        manifest_ranges_overlap(records, record_count * sizeof(*records),
+                                output_size, sizeof(*output_size)) ||
+        manifest_ranges_overlap(output, output_capacity, output_size,
+                                sizeof(*output_size))) {
+        return ML_STATUS_INVALID_ARGUMENT;
+    }
+    if (ml_dataset_manifest_validate(records, record_count, &audit) !=
+        ML_STATUS_OK) {
+        return ML_STATUS_INVALID_STATE;
+    }
+    for (i = 0u; i < record_count; ++i) {
+        if (ml_dataset_manifest_record_serialize(
+                &records[i], record_bytes, sizeof(record_bytes),
+                &record_size) != ML_STATUS_OK ||
+            record_size != sizeof(record_bytes)) {
+            return ML_STATUS_INVALID_ARGUMENT;
+        }
+    }
+
+    memcpy(output, "TEZM", 4u);
+    manifest_put_u32_le(output + 4u, ML_DATASET_MANIFEST_FORMAT_VERSION);
+    manifest_put_u64_le(output + 8u, (uint64_t)record_count);
+    manifest_put_u32_le(output + 16u,
+                        ML_DATASET_MANIFEST_RECORD_SERIALIZED_SIZE);
+    manifest_put_u32_le(output + 20u, 0u);
+    position = ML_DATASET_MANIFEST_HEADER_SIZE;
+    for (i = 0u; i < record_count; ++i) {
+        size_t selected = SIZE_MAX;
+        size_t j;
+        for (j = 0u; j < record_count; ++j) {
+            if ((previous_source == NULL ||
+                 strcmp(records[j].source, previous_source) > 0) &&
+                (selected == SIZE_MAX ||
+                 strcmp(records[j].source, records[selected].source) < 0)) {
+                selected = j;
+            }
+        }
+        if (selected == SIZE_MAX ||
+            ml_dataset_manifest_record_serialize(
+                &records[selected], record_bytes, sizeof(record_bytes),
+                &record_size) != ML_STATUS_OK ||
+            record_size != sizeof(record_bytes)) {
+            return ML_STATUS_INVALID_STATE;
+        }
+        memcpy(output + position, record_bytes, sizeof(record_bytes));
+        position += sizeof(record_bytes);
+        previous_source = records[selected].source;
+    }
+    if (ml_sha256_digest(output, position, digest) != ML_STATUS_OK) {
+        return ML_STATUS_INVALID_STATE;
+    }
+    memcpy(output + position, digest, sizeof(digest));
+    *output_size = required_size;
+    return ML_STATUS_OK;
+}
+
+ml_status ml_dataset_manifest_deserialize(
+    ml_dataset_manifest_record* output_records,
+    size_t record_capacity,
+    size_t* output_count,
+    const uint8_t* input,
+    size_t input_size) {
+    ml_dataset_manifest_record current;
+    ml_dataset_manifest_record previous;
+    ml_dataset_manifest_record earlier;
+    uint8_t digest[ML_SHA256_DIGEST_SIZE];
+    uint64_t encoded_count;
+    size_t record_count;
+    size_t required_size;
+    uint64_t split_records[3] = {0u, 0u, 0u};
+    uint64_t split_bytes[3] = {0u, 0u, 0u};
+    size_t i;
+    int have_previous = 0;
+    if (output_records == NULL || output_count == NULL || input == NULL ||
+        input_size < ML_DATASET_MANIFEST_HEADER_SIZE +
+                         ML_DATASET_MANIFEST_FOOTER_SIZE ||
+        memcmp(input, "TEZM", 4u) != 0 ||
+        manifest_get_u32_le(input + 4u) !=
+            ML_DATASET_MANIFEST_FORMAT_VERSION ||
+        manifest_get_u32_le(input + 16u) !=
+            ML_DATASET_MANIFEST_RECORD_SERIALIZED_SIZE ||
+        manifest_get_u32_le(input + 20u) != 0u) {
+        return ML_STATUS_INVALID_ARGUMENT;
+    }
+    encoded_count = manifest_get_u64_le(input + 8u);
+    if (encoded_count == 0u || encoded_count > (uint64_t)SIZE_MAX) {
+        return ML_STATUS_INVALID_ARGUMENT;
+    }
+    record_count = (size_t)encoded_count;
+    if (record_count > record_capacity ||
+        ml_dataset_manifest_serialized_size(record_count, &required_size) !=
+            ML_STATUS_OK ||
+        input_size != required_size ||
+        record_capacity > SIZE_MAX / sizeof(*output_records) ||
+        manifest_ranges_overlap(output_records,
+                                record_capacity * sizeof(*output_records),
+                                input, input_size) ||
+        manifest_ranges_overlap(output_records,
+                                record_capacity * sizeof(*output_records),
+                                output_count, sizeof(*output_count)) ||
+        manifest_ranges_overlap(input, input_size, output_count,
+                                sizeof(*output_count)) ||
+        ml_sha256_digest(input, input_size - ML_SHA256_DIGEST_SIZE,
+                         digest) != ML_STATUS_OK ||
+        memcmp(digest, input + input_size - ML_SHA256_DIGEST_SIZE,
+               ML_SHA256_DIGEST_SIZE) != 0) {
+        return ML_STATUS_INVALID_ARGUMENT;
+    }
+
+    for (i = 0u; i < record_count; ++i) {
+        const uint8_t* encoded_record =
+            input + ML_DATASET_MANIFEST_HEADER_SIZE +
+            i * ML_DATASET_MANIFEST_RECORD_SERIALIZED_SIZE;
+        const size_t split_index =
+            manifest_get_u32_le(encoded_record + 100u) - 1u;
+        size_t j;
+        if (ml_dataset_manifest_record_deserialize(
+                &current, encoded_record,
+                ML_DATASET_MANIFEST_RECORD_SERIALIZED_SIZE) != ML_STATUS_OK ||
+            (have_previous && strcmp(previous.source, current.source) >= 0) ||
+            split_index >= 3u || split_records[split_index] == UINT64_MAX ||
+            split_bytes[split_index] > UINT64_MAX - current.byte_size) {
+            return ML_STATUS_INVALID_ARGUMENT;
+        }
+        if (have_previous &&
+            (!manifest_tokenizers_equal(&previous.tokenizer,
+                                        &current.tokenizer) ||
+             previous.filter_version != current.filter_version)) {
+            return ML_STATUS_INVALID_STATE;
+        }
+        for (j = 0u; j < i; ++j) {
+            const uint8_t* earlier_bytes =
+                input + ML_DATASET_MANIFEST_HEADER_SIZE +
+                j * ML_DATASET_MANIFEST_RECORD_SERIALIZED_SIZE;
+            if (ml_dataset_manifest_record_deserialize(
+                    &earlier, earlier_bytes,
+                    ML_DATASET_MANIFEST_RECORD_SERIALIZED_SIZE) != ML_STATUS_OK) {
+                return ML_STATUS_INVALID_ARGUMENT;
+            }
+            if (earlier.byte_size == current.byte_size &&
+                memcmp(earlier.sha256, current.sha256,
+                       ML_SHA256_DIGEST_SIZE) == 0) {
+                return ML_STATUS_INVALID_STATE;
+            }
+        }
+        ++split_records[split_index];
+        split_bytes[split_index] += current.byte_size;
+        previous = current;
+        have_previous = 1;
+    }
+    for (i = 0u; i < 3u; ++i) {
+        if (split_records[i] == 0u || split_bytes[i] == 0u) {
+            return ML_STATUS_INVALID_STATE;
+        }
+    }
+    for (i = 0u; i < record_count; ++i) {
+        const uint8_t* encoded_record =
+            input + ML_DATASET_MANIFEST_HEADER_SIZE +
+            i * ML_DATASET_MANIFEST_RECORD_SERIALIZED_SIZE;
+        if (ml_dataset_manifest_record_deserialize(
+                &output_records[i], encoded_record,
+                ML_DATASET_MANIFEST_RECORD_SERIALIZED_SIZE) != ML_STATUS_OK) {
+            return ML_STATUS_INVALID_STATE;
+        }
+    }
+    *output_count = record_count;
+    return ML_STATUS_OK;
+}
+
 static ml_status manifest_record_prepare(
     ml_dataset_manifest_record* output,
     const char* source,
