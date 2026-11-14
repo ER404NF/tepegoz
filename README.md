@@ -136,3 +136,9 @@ bounded file save/load now use exclusive same-directory staging, complete
 flush/sync/close, atomic replacement, transactional decode, and deterministic
 allocation and I/O fault coverage. Physical power-loss durability is not
 certified. Manifest-driven source materialization remains in progress.
+Candidate-source policy v1 also streams and reauthenticates each file, applies
+stable UTF-8/language/quality/fixed-unsafe-phrase/email-shaped-data and exact/
+formatting-only duplicate reasons, protects held-out splits by deterministic
+test-validation-train precedence, and reconciles every source and byte. These
+conservative rules are reproducible reference filters, not comprehensive
+language, safety, privacy, or semantic-similarity classifiers.

@@ -2166,6 +2166,37 @@ flush, file sync, close, replacement, and cleanup. Cleanup injection reports an
 error but still performs the real removal so tests do not manufacture leaked
 staging files.
 
+Policy evaluation deliberately consumes structurally valid candidate records,
+not an already accepted TEZM container. It streams and reauthenticates every
+source before publishing outcomes. Open/read/close errors, allocation failure,
+or byte-count/SHA-256 drift abort the operation and preserve all outputs; these
+are operational failures, not silently dropped data. Candidate outcomes and
+their exact accounting can then produce the accepted TEZM identity.
+
+Policy v1 is intentionally conservative and reproducible. It requires valid
+UTF-8, at least eight bytes, at least one ASCII letter, no non-whitespace ASCII
+controls, and at least 80 percent printable-or-whitespace bytes. All-non-ASCII
+text is rejected as language-undetermined because the reference engine has no
+defensible language classifier. Two fixed case-insensitive unsafe phrases and
+email-shaped personal data are rejected. These checks are deterministic policy
+signals, not general content-safety, language, or privacy classifiers; they have
+known false positives and false negatives.
+
+Formatting-only near duplicates use SHA-256 over content that is ASCII-
+lowercased with ASCII whitespace collapsed and trimmed. Exact, normalized, and
+source keys are sorted, making the audit O(n log n) instead of the canonical
+TEZM decoder's bounded O(n^2) reference check. Test outranks validation, which
+outranks train; source-byte order breaks same-split ties. A lower-priority cross-
+split exact or normalized duplicate receives the stable
+`evaluation_contamination` reason. The normalized hash is not semantic
+similarity and cannot prove that paraphrases or translated examples are clean.
+
+The reconciliation object accounts for every candidate source and byte exactly
+once, accepted records/bytes/tokens by split, and rejected records/bytes under
+one stable machine-readable reason. Byte-tokenizer token counts equal accepted
+bytes. Shard accounting remains a later materialization connection, so this
+policy-stage reconciliation alone does not complete TR11.
+
 ## Milestone gates
 
 `ml_milestone_gate.c` prints a PASS/FAIL report per milestone. Each gate

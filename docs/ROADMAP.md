@@ -1991,6 +1991,19 @@ failure. Fresh strict-warning Debug and Release suites pass 11/11. Physical
 power-loss behavior remains uncertified. Manifest-driven materialization and
 CLI connection remain open.
 
+Twelfth verified bounded step: a versioned candidate-source policy now streams
+and reauthenticates source bytes before publishing any result. Stable reason
+codes cover accepted, empty, duplicate source, exact duplicate, formatting-only
+near duplicate, held-out contamination, invalid UTF-8, undetermined language,
+low quality, fixed unsafe phrases, and email-shaped personal data. Sorting makes
+duplicate resolution O(n log n), independent of caller order, with test then
+validation then train precedence. Exact reconciliation accounts for every input,
+accepted/rejected byte, split token, and reason; allocation and identity-drift
+failures preserve all outputs. The conservative v1 filters and normalized-hash
+near-duplicate rule have documented false-positive/false-negative limitations.
+Fresh strict-warning Debug and Release suites pass 12/12. Shard materialization,
+shard reconciliation, checkpoint identity, and CLI connection remain open.
+
 Decision gate:
 
 - Compare byte-level tokens with a versioned subword tokenizer using compression

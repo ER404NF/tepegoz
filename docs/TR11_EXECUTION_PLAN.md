@@ -203,10 +203,10 @@ suite pass. Hosted evidence must reference the final commit, not the baseline.
 | TEZK/tokenizer identity foundation | COMPLETE | PASS | PASS | baseline green |
 | SHA-256 and streamed file identity | COMPLETE | PASS | PASS | baseline green |
 | TEZR/TEZM in-memory canonical codecs | COMPLETE | PASS | PASS | baseline green |
-| Transactional manifest file persistence | COMPLETE | PASS | Debug and Release 11/11 PASS | NOT RUN |
-| Versioned filtering/contamination policy | NOT STARTED | NOT RUN | NOT RUN | NOT RUN |
+| Transactional manifest file persistence | COMPLETE | PASS | Debug and Release 11/11 PASS | run 43633715003: 9/10 PASS; MSVC C4701 fix pending hosted rerun |
+| Versioned filtering/contamination policy | COMPLETE | PASS | Debug and Release 12/12 PASS | NOT RUN |
 | Deterministic streamed/sharded materialization | NOT STARTED | NOT RUN | NOT RUN | NOT RUN |
-| Exact reconciliation | NOT STARTED | NOT RUN | NOT RUN | NOT RUN |
+| Exact reconciliation | IN PROGRESS - policy/source/split/reason totals complete; shard totals open | PASS | Debug and Release 12/12 PASS | NOT RUN |
 | Training/checkpoint/CLI integration | NOT STARTED | NOT RUN | NOT RUN | NOT RUN |
 | Tokenizer comparison decision | NOT STARTED | NOT RUN | NOT RUN | NOT RUN |
 | TR11 aggregate gate | NOT STARTED | NOT RUN | NOT RUN | NOT RUN |
@@ -217,9 +217,9 @@ suite pass. Hosted evidence must reference the final commit, not the baseline.
 - [ ] A build is reproducible from the same manifest and source bytes.
 - [ ] Source hashes, byte sizes, identities, authorization fields, and splits are
       reverified during materialization.
-- [ ] Exact and defined near-duplicate contamination cannot cross into held-out
+- [x] Exact and defined near-duplicate contamination cannot cross into held-out
       evaluation undetected under the documented policy.
-- [ ] Encoding/language/quality/unsafe-content/personal-data decisions have
+- [x] Encoding/language/quality/unsafe-content/personal-data decisions have
       stable reason codes and documented limitations.
 - [ ] Stream/shard ordering and identity are deterministic for a fixed seed.
 - [ ] All input, accepted, rejected, split, token, reason, and shard totals

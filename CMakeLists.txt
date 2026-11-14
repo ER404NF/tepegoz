@@ -22,6 +22,7 @@ add_library(tepegoz_engine STATIC
         engine/src/ml_tokenizer.c
         engine/src/ml_sha256.c
         engine/src/ml_dataset_manifest.c
+        engine/src/ml_dataset_pipeline.c
         engine/src/top_dataset.c
         engine/src/top_tensor.c
         engine/src/top_vector.c
@@ -113,6 +114,13 @@ add_executable(dataset_manifest_tests
 target_link_libraries(dataset_manifest_tests PRIVATE tepegoz_engine)
 add_test(NAME dataset_manifest_tests COMMAND dataset_manifest_tests)
 set_tests_properties(dataset_manifest_tests PROPERTIES LABELS "dataset;manifest;tr11")
+add_executable(dataset_pipeline_tests
+        engine/tests/dataset_pipeline_tests.c
+        engine/src/ml_dataset_pipeline_test.c
+)
+target_link_libraries(dataset_pipeline_tests PRIVATE tepegoz_engine)
+add_test(NAME dataset_pipeline_tests COMMAND dataset_pipeline_tests)
+set_tests_properties(dataset_pipeline_tests PROPERTIES LABELS "dataset;policy;reconciliation;tr11")
 
 add_executable(engine_runner
         tools/runner/main.c
@@ -129,6 +137,7 @@ if (MSVC)
     target_compile_definitions(transformer_runtime_runner PRIVATE _CRT_SECURE_NO_WARNINGS)
     target_compile_definitions(dataset_close_failure PRIVATE _CRT_SECURE_NO_WARNINGS)
     target_compile_definitions(dataset_manifest_tests PRIVATE _CRT_SECURE_NO_WARNINGS)
+    target_compile_definitions(dataset_pipeline_tests PRIVATE _CRT_SECURE_NO_WARNINGS)
     target_compile_options(tepegoz_engine PRIVATE /W4 /WX)
     target_compile_options(engine_smoke PRIVATE /W4 /WX)
     target_compile_options(engine_runner PRIVATE /W4 /WX)
@@ -137,6 +146,7 @@ if (MSVC)
     target_compile_options(tokenizer_tests PRIVATE /W4 /WX)
     target_compile_options(sha256_tests PRIVATE /W4 /WX)
     target_compile_options(dataset_manifest_tests PRIVATE /W4 /WX)
+    target_compile_options(dataset_pipeline_tests PRIVATE /W4 /WX)
     target_compile_options(transformer_runtime_runner PRIVATE /W4 /WX)
 else()
     target_compile_options(tepegoz_engine PRIVATE -Wall -Wextra -Wpedantic -Werror)
@@ -147,5 +157,6 @@ else()
     target_compile_options(tokenizer_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
     target_compile_options(sha256_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
     target_compile_options(dataset_manifest_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    target_compile_options(dataset_pipeline_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
     target_compile_options(transformer_runtime_runner PRIVATE -Wall -Wextra -Wpedantic -Werror)
 endif()
