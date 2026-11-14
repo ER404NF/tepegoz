@@ -701,7 +701,7 @@ static ml_status manifest_read_file(const char* path,
                                     uint8_t** output_data,
                                     size_t* output_size) {
     FILE* file;
-    long file_length;
+    long file_length = -1L;
     uint8_t* data = NULL;
     ml_status status = ML_STATUS_OK;
     int close_failed;
