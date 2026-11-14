@@ -11,6 +11,11 @@ static int manifest_record_is_empty(const ml_dataset_manifest_record* record) {
     return record != NULL && memcmp(record, &empty, sizeof(empty)) == 0;
 }
 
+static uint32_t manifest_test_get_u32_le(const uint8_t* input) {
+    return (uint32_t)input[0] | ((uint32_t)input[1] << 8u) |
+           ((uint32_t)input[2] << 16u) | ((uint32_t)input[3] << 24u);
+}
+
 static ml_status manifest_test_record_construction(void) {
     static const uint8_t abc[] = { 'a', 'b', 'c' };
     static const uint8_t abc_digest[ML_SHA256_DIGEST_SIZE] = {
@@ -119,6 +124,112 @@ static ml_status manifest_test_rejects_invalid_transactionally(void) {
     return ML_STATUS_OK;
 }
 
+static ml_status manifest_test_record_codec(void) {
+    typedef union {
+        ml_dataset_manifest_record record;
+        uint8_t bytes[ML_DATASET_MANIFEST_RECORD_SERIALIZED_SIZE];
+    } manifest_test_record_alias;
+    static const uint8_t content[] = { 'a', 'b', 'c' };
+    static const size_t corrupt_offsets[] = {
+        0u, 4u, 8u, 16u, 48u, 56u, 96u, 100u, 104u, 1128u, 1384u
+    };
+    ml_tokenizer tokenizer;
+    ml_dataset_manifest_record record;
+    ml_dataset_manifest_record decoded;
+    ml_dataset_manifest_record before;
+    uint8_t encoded[ML_DATASET_MANIFEST_RECORD_SERIALIZED_SIZE];
+    uint8_t repeated[ML_DATASET_MANIFEST_RECORD_SERIALIZED_SIZE];
+    uint8_t corrupt[ML_DATASET_MANIFEST_RECORD_SERIALIZED_SIZE];
+    uint8_t unchanged[ML_DATASET_MANIFEST_RECORD_SERIALIZED_SIZE];
+    size_t encoded_size = 0u;
+    size_t repeated_size = 0u;
+    size_t i;
+    manifest_test_record_alias alias;
+    manifest_test_record_alias alias_before;
+
+    if (ml_tokenizer_init_byte(&tokenizer) != ML_STATUS_OK ||
+        ml_dataset_manifest_record_from_bytes(
+            &record, "memory://abc", "CC0-1.0", content, sizeof(content),
+            &tokenizer, ML_DATASET_FILTER_VERSION,
+            ML_DATASET_SPLIT_TRAIN) != ML_STATUS_OK ||
+        ml_dataset_manifest_record_serialize(
+            &record, encoded, sizeof(encoded), &encoded_size) != ML_STATUS_OK ||
+        ml_dataset_manifest_record_serialize(
+            &record, repeated, sizeof(repeated), &repeated_size) != ML_STATUS_OK ||
+        encoded_size != sizeof(encoded) || repeated_size != sizeof(repeated) ||
+        memcmp(encoded, repeated, sizeof(encoded)) != 0 ||
+        memcmp(encoded, "TEZR", 4u) != 0 ||
+        manifest_test_get_u32_le(encoded + 4u) !=
+            ML_DATASET_MANIFEST_RECORD_FORMAT_VERSION ||
+        manifest_test_get_u32_le(encoded + 8u) != 12u ||
+        manifest_test_get_u32_le(encoded + 12u) != 7u ||
+        memcmp(encoded + 104u, "memory://abc", 13u) != 0 ||
+        memcmp(encoded + 1128u, "CC0-1.0", 8u) != 0 ||
+        ml_dataset_manifest_record_deserialize(
+            &decoded, encoded, sizeof(encoded)) != ML_STATUS_OK ||
+        memcmp(&decoded, &record, sizeof(record)) != 0) {
+        return ML_STATUS_ERROR;
+    }
+
+    memset(unchanged, 0xa5, sizeof(unchanged));
+    memcpy(repeated, unchanged, sizeof(repeated));
+    repeated_size = 777u;
+    if (ml_dataset_manifest_record_serialize(
+            &record, repeated, sizeof(repeated) - 1u, &repeated_size) !=
+            ML_STATUS_INVALID_ARGUMENT ||
+        repeated_size != 777u ||
+        memcmp(repeated, unchanged, sizeof(repeated)) != 0) {
+        return ML_STATUS_ERROR;
+    }
+
+    memset(&alias, 0, sizeof(alias));
+    alias.record = record;
+    alias_before = alias;
+    repeated_size = 777u;
+    if (ml_dataset_manifest_record_serialize(
+            &alias.record, alias.bytes, sizeof(alias.bytes), &repeated_size) !=
+            ML_STATUS_INVALID_ARGUMENT ||
+        repeated_size != 777u ||
+        memcmp(&alias, &alias_before, sizeof(alias)) != 0) {
+        return ML_STATUS_ERROR;
+    }
+    memcpy(alias.bytes, encoded, sizeof(encoded));
+    alias_before = alias;
+    if (ml_dataset_manifest_record_deserialize(
+            &alias.record, alias.bytes, sizeof(alias.bytes)) !=
+            ML_STATUS_INVALID_ARGUMENT ||
+        memcmp(&alias, &alias_before, sizeof(alias)) != 0) {
+        return ML_STATUS_ERROR;
+    }
+
+    for (i = 0u; i < sizeof(corrupt_offsets) / sizeof(corrupt_offsets[0]); ++i) {
+        memcpy(corrupt, encoded, sizeof(corrupt));
+        corrupt[corrupt_offsets[i]] ^= 1u;
+        memset(&decoded, 0xa5, sizeof(decoded));
+        before = decoded;
+        if (ml_dataset_manifest_record_deserialize(
+                &decoded, corrupt, sizeof(corrupt)) !=
+                ML_STATUS_INVALID_ARGUMENT ||
+            memcmp(&decoded, &before, sizeof(decoded)) != 0) {
+            return ML_STATUS_ERROR;
+        }
+    }
+
+    memset(&decoded, 0xa5, sizeof(decoded));
+    before = decoded;
+    if (ml_dataset_manifest_record_deserialize(
+            &decoded, encoded, sizeof(encoded) - 1u) !=
+            ML_STATUS_INVALID_ARGUMENT ||
+        memcmp(&decoded, &before, sizeof(decoded)) != 0 ||
+        ml_dataset_manifest_record_deserialize(
+            &decoded, encoded, sizeof(encoded) + 1u) !=
+            ML_STATUS_INVALID_ARGUMENT ||
+        memcmp(&decoded, &before, sizeof(decoded)) != 0) {
+        return ML_STATUS_ERROR;
+    }
+    return ML_STATUS_OK;
+}
+
 static ml_status manifest_test_audit_and_contamination(void) {
     static const uint8_t train_data[] = { 't', 'r', 'a', 'i', 'n' };
     static const uint8_t validation_data[] = { 'v', 'a', 'l' };
@@ -207,6 +318,7 @@ static ml_status manifest_test_audit_failure_preserves_output(void) {
 ml_status ml_run_dataset_manifest_tests(void) {
     if (manifest_test_record_construction() != ML_STATUS_OK ||
         manifest_test_rejects_invalid_transactionally() != ML_STATUS_OK ||
+        manifest_test_record_codec() != ML_STATUS_OK ||
         manifest_test_audit_and_contamination() != ML_STATUS_OK ||
         manifest_test_audit_failure_preserves_output() != ML_STATUS_OK) {
         printf("[FAIL] dataset manifest tests\n");

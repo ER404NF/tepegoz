@@ -2124,6 +2124,17 @@ rather than silently storing only the old train boundary and later treating
 test data as validation. Connecting three-way materialization to training
 requires a versioned checkpoint migration and manifest-driven build identity.
 
+One manifest record is persisted independently of C struct layout as the fixed
+1388-byte `TEZR` v1 format. The byte order is little-endian: magic and format
+version; source and authorization lengths; 32-byte SHA-256; 64-bit byte count;
+the exact 40-byte `TEZK` descriptor; filter version and split; 1024-byte source
+and 256-byte authorization fields including canonical zero padding; then a
+CRC32C over the preceding 1384 bytes. Decoding requires exact size, checksum,
+matching explicit lengths, canonical strings, tokenizer validity, and a valid
+split. This codec intentionally handles one record only; a subsequent container
+must define canonical record order, manifest identity, and transactional file
+publication without conflating those policies with row encoding.
+
 ## Milestone gates
 
 `ml_milestone_gate.c` prints a PASS/FAIL report per milestone. Each gate

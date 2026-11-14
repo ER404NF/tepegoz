@@ -56,6 +56,44 @@ static int manifest_tokenizers_equal(const ml_tokenizer* a,
            a->unk_token == b->unk_token;
 }
 
+static void manifest_put_u32_le(uint8_t* output, uint32_t value) {
+    output[0] = (uint8_t)value;
+    output[1] = (uint8_t)(value >> 8u);
+    output[2] = (uint8_t)(value >> 16u);
+    output[3] = (uint8_t)(value >> 24u);
+}
+
+static void manifest_put_u64_le(uint8_t* output, uint64_t value) {
+    size_t i;
+    for (i = 0u; i < 8u; ++i) output[i] = (uint8_t)(value >> (i * 8u));
+}
+
+static uint32_t manifest_get_u32_le(const uint8_t* input) {
+    return (uint32_t)input[0] | ((uint32_t)input[1] << 8u) |
+           ((uint32_t)input[2] << 16u) | ((uint32_t)input[3] << 24u);
+}
+
+static uint64_t manifest_get_u64_le(const uint8_t* input) {
+    uint64_t value = 0u;
+    size_t i;
+    for (i = 0u; i < 8u; ++i) value |= (uint64_t)input[i] << (i * 8u);
+    return value;
+}
+
+static uint32_t manifest_crc32c(const uint8_t* data, size_t size) {
+    uint32_t crc = UINT32_MAX;
+    size_t i;
+    for (i = 0u; i < size; ++i) {
+        unsigned bit;
+        crc ^= data[i];
+        for (bit = 0u; bit < 8u; ++bit) {
+            const uint32_t mask = (uint32_t)(0u - (crc & 1u));
+            crc = (crc >> 1u) ^ (0x82f63b78u & mask);
+        }
+    }
+    return crc ^ UINT32_MAX;
+}
+
 void ml_dataset_manifest_record_set_empty(ml_dataset_manifest_record* record) {
     if (record != NULL) memset(record, 0, sizeof(*record));
 }
@@ -68,6 +106,104 @@ int ml_dataset_manifest_record_is_valid(const ml_dataset_manifest_record* record
                                               sizeof(record->authorization)) &&
            ml_tokenizer_is_valid(&record->tokenizer) &&
            record->filter_version > 0u && manifest_split_is_valid(record->split);
+}
+
+ml_status ml_dataset_manifest_record_serialize(
+    const ml_dataset_manifest_record* record,
+    uint8_t* output,
+    size_t output_capacity,
+    size_t* output_size) {
+    uint8_t tokenizer[ML_TOKENIZER_SERIALIZED_SIZE];
+    size_t tokenizer_size = 0u;
+    size_t source_length;
+    size_t authorization_length;
+    uint32_t crc;
+    if (record == NULL || output == NULL || output_size == NULL ||
+        output_capacity < ML_DATASET_MANIFEST_RECORD_SERIALIZED_SIZE ||
+        !ml_dataset_manifest_record_is_valid(record) ||
+        !manifest_bounded_string_length(record->source, sizeof(record->source),
+                                        &source_length) ||
+        !manifest_bounded_string_length(record->authorization,
+                                        sizeof(record->authorization),
+                                        &authorization_length) ||
+        manifest_ranges_overlap(record, sizeof(*record), output,
+                                output_capacity) ||
+        manifest_ranges_overlap(record, sizeof(*record), output_size,
+                                sizeof(*output_size)) ||
+        manifest_ranges_overlap(output, output_capacity, output_size,
+                                sizeof(*output_size)) ||
+        ml_tokenizer_serialize(&record->tokenizer, tokenizer,
+                               sizeof(tokenizer), &tokenizer_size) !=
+            ML_STATUS_OK ||
+        tokenizer_size != sizeof(tokenizer)) {
+        return ML_STATUS_INVALID_ARGUMENT;
+    }
+
+    memcpy(output, "TEZR", 4u);
+    manifest_put_u32_le(output + 4u,
+                        ML_DATASET_MANIFEST_RECORD_FORMAT_VERSION);
+    manifest_put_u32_le(output + 8u, (uint32_t)source_length);
+    manifest_put_u32_le(output + 12u, (uint32_t)authorization_length);
+    memcpy(output + 16u, record->sha256, ML_SHA256_DIGEST_SIZE);
+    manifest_put_u64_le(output + 48u, record->byte_size);
+    memcpy(output + 56u, tokenizer, sizeof(tokenizer));
+    manifest_put_u32_le(output + 96u, record->filter_version);
+    manifest_put_u32_le(output + 100u, record->split);
+    memcpy(output + 104u, record->source, sizeof(record->source));
+    memcpy(output + 1128u, record->authorization,
+           sizeof(record->authorization));
+    crc = manifest_crc32c(output, 1384u);
+    manifest_put_u32_le(output + 1384u, crc);
+    *output_size = ML_DATASET_MANIFEST_RECORD_SERIALIZED_SIZE;
+    return ML_STATUS_OK;
+}
+
+ml_status ml_dataset_manifest_record_deserialize(
+    ml_dataset_manifest_record* output,
+    const uint8_t* input,
+    size_t input_size) {
+    ml_dataset_manifest_record decoded;
+    size_t source_length;
+    size_t authorization_length;
+    uint32_t encoded_source_length;
+    uint32_t encoded_authorization_length;
+    if (output == NULL || input == NULL ||
+        input_size != ML_DATASET_MANIFEST_RECORD_SERIALIZED_SIZE ||
+        manifest_ranges_overlap(output, sizeof(*output), input, input_size) ||
+        memcmp(input, "TEZR", 4u) != 0 ||
+        manifest_get_u32_le(input + 4u) !=
+            ML_DATASET_MANIFEST_RECORD_FORMAT_VERSION ||
+        manifest_get_u32_le(input + 1384u) !=
+            manifest_crc32c(input, 1384u)) {
+        return ML_STATUS_INVALID_ARGUMENT;
+    }
+
+    encoded_source_length = manifest_get_u32_le(input + 8u);
+    encoded_authorization_length = manifest_get_u32_le(input + 12u);
+    ml_dataset_manifest_record_set_empty(&decoded);
+    memcpy(decoded.sha256, input + 16u, ML_SHA256_DIGEST_SIZE);
+    decoded.byte_size = manifest_get_u64_le(input + 48u);
+    if (ml_tokenizer_deserialize(&decoded.tokenizer, input + 56u,
+                                 ML_TOKENIZER_SERIALIZED_SIZE) != ML_STATUS_OK) {
+        return ML_STATUS_INVALID_ARGUMENT;
+    }
+    decoded.filter_version = manifest_get_u32_le(input + 96u);
+    decoded.split = manifest_get_u32_le(input + 100u);
+    memcpy(decoded.source, input + 104u, sizeof(decoded.source));
+    memcpy(decoded.authorization, input + 1128u,
+           sizeof(decoded.authorization));
+    if (!ml_dataset_manifest_record_is_valid(&decoded) ||
+        !manifest_bounded_string_length(decoded.source, sizeof(decoded.source),
+                                        &source_length) ||
+        !manifest_bounded_string_length(decoded.authorization,
+                                        sizeof(decoded.authorization),
+                                        &authorization_length) ||
+        encoded_source_length != (uint32_t)source_length ||
+        encoded_authorization_length != (uint32_t)authorization_length) {
+        return ML_STATUS_INVALID_ARGUMENT;
+    }
+    *output = decoded;
+    return ML_STATUS_OK;
 }
 
 static ml_status manifest_record_prepare(

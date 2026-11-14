@@ -11,6 +11,8 @@
 #define ML_DATASET_SOURCE_MAX 1024u
 #define ML_DATASET_AUTHORIZATION_MAX 256u
 #define ML_DATASET_FILTER_VERSION 1u
+#define ML_DATASET_MANIFEST_RECORD_FORMAT_VERSION 1u
+#define ML_DATASET_MANIFEST_RECORD_SERIALIZED_SIZE 1388u
 
 typedef enum {
     ML_DATASET_SPLIT_TRAIN = 1,
@@ -44,6 +46,24 @@ void ml_dataset_manifest_record_set_empty(ml_dataset_manifest_record* record);
 
 /* Return nonzero only for a structurally canonical record. */
 int ml_dataset_manifest_record_is_valid(const ml_dataset_manifest_record* record);
+
+/*
+ * Canonical fixed-size TEZR v1 little-endian record encoding. The format binds
+ * explicit string lengths, SHA-256, byte size, the exact TEZK tokenizer
+ * descriptor, filter version, split, zero-padded fixed strings, and a CRC32C
+ * over all preceding bytes. Buffers and size outputs must be disjoint from all
+ * inputs. Every failure preserves output bytes and scalar outputs.
+ */
+ml_status ml_dataset_manifest_record_serialize(
+    const ml_dataset_manifest_record* record,
+    uint8_t* output,
+    size_t output_capacity,
+    size_t* output_size);
+
+ml_status ml_dataset_manifest_record_deserialize(
+    ml_dataset_manifest_record* output,
+    const uint8_t* input,
+    size_t input_size);
 
 /*
  * Construct a record from an in-memory source. source and authorization are

@@ -1960,6 +1960,14 @@ checkpoint silently reinterprets test bytes as validation. Deterministic
 manifest-driven source materialization, serialization, and CLI connection
 remain open.
 
+Ninth verified bounded step: every manifest record has a fixed 1388-byte `TEZR`
+v1 little-endian encoding. It persists explicit string lengths, SHA-256 and byte
+count, the exact `TEZK` tokenizer descriptor, filter/split identity, canonical
+zero-padded strings, and a CRC32C over the preceding bytes. Encoding and exact-
+length decoding reject aliases and preserve destinations on failure. A whole-
+manifest container, canonical record ordering, atomic file publication, and CLI
+connection remain open.
+
 Decision gate:
 
 - Compare byte-level tokens with a versioned subword tokenizer using compression
