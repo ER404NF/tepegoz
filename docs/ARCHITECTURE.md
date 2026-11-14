@@ -2077,6 +2077,17 @@ previous partial-mutation defect in which an invalid late Adam value could be
 detected only after earlier buffers had already been overwritten. The outer
 model-checkpoint CRC continues to protect the complete extension.
 
+Dataset source identity uses SHA-256 rather than the checkpoint CRCs. CRC32 and
+CRC32C remain appropriate accidental-corruption checks for their existing
+containers, but they are too collision-prone for duplicate and contamination
+evidence. `ml_sha256` is an allocation-free C11 streaming implementation with a
+64-bit bit-length limit enforced before mutation, non-mutating finalization,
+explicit alias rejection, and one-shot overlapping input/output support. Known-
+answer tests include empty input, standard short and multi-block vectors, one
+million `a` bytes, chunk-boundary equivalence, overflow rejection, and failure
+preservation. File hashing and manifest serialization remain subsequent bounded
+connections.
+
 ## Milestone gates
 
 `ml_milestone_gate.c` prints a PASS/FAIL report per milestone. Each gate

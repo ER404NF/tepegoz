@@ -117,3 +117,6 @@ or unknown token. Its canonical `TEZK` descriptor codec is implemented and
 tested, and loaded in-memory datasets now carry that identity. Transformer v4
 and MLP full-state v2 checkpoints serialize it, while manifests and CLI
 preparation do not yet select it; TR11 therefore remains in progress.
+The manifest foundation includes a strict streaming SHA-256 implementation for
+source identity, exact-duplicate detection, and contamination evidence; no
+production corpus manifest is claimed yet.

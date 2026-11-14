@@ -1923,6 +1923,14 @@ adjacent optimizer buffers, RNG streams, and progress remain unchanged when a
 late non-finite moment or malformed tokenizer is rejected. Manifest and CLI
 tokenizer selection remain open.
 
+Fifth verified bounded step: the manifest identity primitive is a strict,
+allocation-free streaming SHA-256 implementation, not a checkpoint CRC reused
+outside its threat model. Standard known-answer vectors (including one million
+`a` bytes), arbitrary chunking equivalence, non-mutating finalization, alias and
+length-overflow rejection, and output/context failure preservation are covered.
+File hashing, manifest serialization, split assignment, and policy enforcement
+remain open.
+
 Decision gate:
 
 - Compare byte-level tokens with a versioned subword tokenizer using compression
