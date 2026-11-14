@@ -1978,6 +1978,19 @@ coverage, and absence of exact duplicates before modifying caller storage.
 Transactional file publication, manifest-driven materialization, and CLI
 connection remain open.
 
+Eleventh verified bounded step: canonical TEZM files now have bounded,
+transactional save/load APIs. Saves validate the complete accepted manifest and
+checked encoded size before allocation or filesystem mutation, use exclusive
+same-directory staging, flush and platform-sync complete bytes, close, then
+atomically replace. Pre-replacement open/allocation/partial-write/flush/sync/
+close/replace/cleanup failures preserve the prior destination and remove the
+owned staging file. Loads enforce the 256 MiB limit and checked file offsets,
+read and close before decode, and preserve caller records/count on allocation,
+I/O, capacity, corruption, truncation, trailing-data, or noncanonical-order
+failure. Fresh strict-warning Debug and Release suites pass 11/11. Physical
+power-loss behavior remains uncertified. Manifest-driven materialization and
+CLI connection remain open.
+
 Decision gate:
 
 - Compare byte-level tokens with a versioned subword tokenizer using compression

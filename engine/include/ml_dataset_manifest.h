@@ -16,6 +16,30 @@
 #define ML_DATASET_MANIFEST_FORMAT_VERSION 1u
 #define ML_DATASET_MANIFEST_HEADER_SIZE 24u
 #define ML_DATASET_MANIFEST_FOOTER_SIZE ML_SHA256_DIGEST_SIZE
+#define ML_DATASET_MANIFEST_MAX_FILE_BYTES (256u * 1024u * 1024u)
+#define ML_DATASET_MANIFEST_MAX_RECORDS \
+    ((ML_DATASET_MANIFEST_MAX_FILE_BYTES - ML_DATASET_MANIFEST_HEADER_SIZE - \
+      ML_DATASET_MANIFEST_FOOTER_SIZE) / \
+     ML_DATASET_MANIFEST_RECORD_SERIALIZED_SIZE)
+
+/* Deterministic, process-global I/O fault seam for the sequential test suite. */
+typedef enum {
+    ML_DATASET_MANIFEST_FAULT_NONE = 0,
+    ML_DATASET_MANIFEST_FAULT_OPEN,
+    ML_DATASET_MANIFEST_FAULT_ALLOCATE,
+    ML_DATASET_MANIFEST_FAULT_READ,
+    ML_DATASET_MANIFEST_FAULT_WRITE,
+    ML_DATASET_MANIFEST_FAULT_FLUSH,
+    ML_DATASET_MANIFEST_FAULT_SYNC,
+    ML_DATASET_MANIFEST_FAULT_CLOSE,
+    ML_DATASET_MANIFEST_FAULT_REPLACE,
+    ML_DATASET_MANIFEST_FAULT_CLEANUP
+} ml_dataset_manifest_fault;
+
+/* occurrence is one-based. Always reset after a fault-injection test. */
+void ml_dataset_manifest_test_set_fault(ml_dataset_manifest_fault fault,
+                                        size_t occurrence);
+void ml_dataset_manifest_test_reset_fault(void);
 
 typedef enum {
     ML_DATASET_SPLIT_TRAIN = 1,
@@ -96,6 +120,31 @@ ml_status ml_dataset_manifest_deserialize(
     size_t* output_count,
     const uint8_t* input,
     size_t input_size);
+
+/*
+ * Transactionally publish a canonical TEZM file. The input must pass the same
+ * policy validation as ml_dataset_manifest_serialize. All validation and size
+ * checks precede filesystem mutation. Before replacement, failure preserves an
+ * existing destination and removes the caller-owned temporary file. File data
+ * is flushed and platform-synchronized before atomic same-directory replace.
+ * Physical power-loss survival is outside this software contract.
+ */
+ml_status ml_dataset_manifest_save_file(
+    const char* path,
+    const ml_dataset_manifest_record* records,
+    size_t record_count);
+
+/*
+ * Load and authenticate one bounded canonical TEZM file. record_capacity is in
+ * records. Failure, including open/read/close errors or malformed file content,
+ * preserves every output record and output_count. The output ranges and path
+ * string must be pairwise disjoint.
+ */
+ml_status ml_dataset_manifest_load_file(
+    const char* path,
+    ml_dataset_manifest_record* output_records,
+    size_t record_capacity,
+    size_t* output_count);
 
 /*
  * Construct a record from an in-memory source. source and authorization are

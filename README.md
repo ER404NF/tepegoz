@@ -132,4 +132,7 @@ checkpoints remain two-way and reject three-way state until a versioned
 persistence migration is implemented. Individual manifest records have a
 portable checksummed `TEZR` v1 encoding. The `TEZM` v1 container source-sorts
 records canonically and binds the complete accepted manifest with SHA-256;
-transactional manifest file publication remains in progress.
+bounded file save/load now use exclusive same-directory staging, complete
+flush/sync/close, atomic replacement, transactional decode, and deterministic
+allocation and I/O fault coverage. Physical power-loss durability is not
+certified. Manifest-driven source materialization remains in progress.

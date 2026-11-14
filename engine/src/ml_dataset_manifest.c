@@ -1,9 +1,77 @@
+#ifndef _WIN32
+#define _POSIX_C_SOURCE 200809L
+#endif
+
 #include "ml_dataset_manifest.h"
 
+#include <errno.h>
+#include <limits.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#include <windows.h>
+#else
+#include <fcntl.h>
+#include <unistd.h>
+#endif
+
+#define MANIFEST_PATH_LIMIT 32768u
 
 _Static_assert(sizeof(size_t) <= sizeof(uint64_t),
                "manifest sizes require size_t to fit in uint64_t");
+_Static_assert(ML_DATASET_MANIFEST_MAX_FILE_BYTES <= LONG_MAX,
+               "manifest file limit must fit ftell/fseek long offsets");
+
+static struct {
+    ml_dataset_manifest_fault fault;
+    size_t occurrence;
+    size_t seen;
+} g_manifest_fault = { ML_DATASET_MANIFEST_FAULT_NONE, 0u, 0u };
+
+void ml_dataset_manifest_test_set_fault(ml_dataset_manifest_fault fault,
+                                        size_t occurrence) {
+    g_manifest_fault.fault = fault;
+    g_manifest_fault.occurrence = occurrence;
+    g_manifest_fault.seen = 0u;
+}
+
+void ml_dataset_manifest_test_reset_fault(void) {
+    ml_dataset_manifest_test_set_fault(ML_DATASET_MANIFEST_FAULT_NONE, 0u);
+}
+
+static int manifest_should_fail(ml_dataset_manifest_fault fault) {
+    if (g_manifest_fault.fault != fault) return 0;
+    ++g_manifest_fault.seen;
+    return g_manifest_fault.occurrence > 0u &&
+           g_manifest_fault.seen == g_manifest_fault.occurrence;
+}
+
+static int manifest_cleanup_fault_pending(void) {
+    return g_manifest_fault.fault == ML_DATASET_MANIFEST_FAULT_CLEANUP &&
+           g_manifest_fault.occurrence > 0u &&
+           g_manifest_fault.seen + 1u == g_manifest_fault.occurrence;
+}
+
+static void* manifest_malloc(size_t size) {
+    if (manifest_should_fail(ML_DATASET_MANIFEST_FAULT_ALLOCATE)) return NULL;
+    return malloc(size);
+}
+
+static int manifest_path_length(const char* path, size_t* output_length) {
+    size_t i;
+    if (path == NULL || output_length == NULL) return 0;
+    for (i = 0u; i < MANIFEST_PATH_LIMIT; ++i) {
+        if (path[i] == '\0') {
+            if (i == 0u) return 0;
+            *output_length = i;
+            return 1;
+        }
+    }
+    return 0;
+}
 
 static int manifest_split_is_valid(uint32_t split) {
     return split == (uint32_t)ML_DATASET_SPLIT_TRAIN ||
@@ -414,6 +482,320 @@ ml_status ml_dataset_manifest_deserialize(
     }
     *output_count = record_count;
     return ML_STATUS_OK;
+}
+
+static FILE* manifest_open_temporary(const char* path,
+                                     size_t path_length,
+                                     char** output_path) {
+    char* temporary;
+    unsigned int attempt;
+    if (path == NULL || output_path == NULL || path_length > SIZE_MAX - 32u) {
+        return NULL;
+    }
+    temporary = (char*)manifest_malloc(path_length + 32u);
+    if (temporary == NULL) return NULL;
+    if (manifest_should_fail(ML_DATASET_MANIFEST_FAULT_OPEN)) {
+        free(temporary);
+        return NULL;
+    }
+    for (attempt = 0u; attempt < 1000u; ++attempt) {
+        FILE* file;
+        const int length = snprintf(temporary, path_length + 32u,
+                                    "%s.tmp.%u", path, attempt);
+        if (length < 0 || (size_t)length >= path_length + 32u) {
+            free(temporary);
+            return NULL;
+        }
+#ifdef _WIN32
+        {
+            HANDLE handle = CreateFileA(temporary, GENERIC_WRITE, 0, NULL,
+                                        CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+            int descriptor;
+            if (handle == INVALID_HANDLE_VALUE) {
+                if (GetLastError() == ERROR_FILE_EXISTS ||
+                    GetLastError() == ERROR_ALREADY_EXISTS) {
+                    continue;
+                }
+                free(temporary);
+                return NULL;
+            }
+            descriptor = _open_osfhandle((intptr_t)handle,
+                                         _O_BINARY | _O_WRONLY);
+            if (descriptor < 0) {
+                (void)CloseHandle(handle);
+                (void)remove(temporary);
+                free(temporary);
+                return NULL;
+            }
+            file = _fdopen(descriptor, "wb");
+            if (file == NULL) {
+                (void)_close(descriptor);
+                (void)remove(temporary);
+                free(temporary);
+                return NULL;
+            }
+        }
+#else
+        errno = 0;
+        file = fopen(temporary, "wbx");
+        if (file == NULL && errno == EEXIST) continue;
+        if (file == NULL) {
+            free(temporary);
+            return NULL;
+        }
+#endif
+        *output_path = temporary;
+        return file;
+    }
+    free(temporary);
+    return NULL;
+}
+
+static int manifest_sync_file(FILE* file) {
+    if (file == NULL ||
+        manifest_should_fail(ML_DATASET_MANIFEST_FAULT_SYNC)) {
+        return 0;
+    }
+#ifdef _WIN32
+    {
+        const intptr_t handle = _get_osfhandle(_fileno(file));
+        return handle != -1 && FlushFileBuffers((HANDLE)handle) != 0;
+    }
+#else
+    return fsync(fileno(file)) == 0;
+#endif
+}
+
+static int manifest_replace_file(char* temporary, const char* destination) {
+    if (temporary == NULL || destination == NULL) return 0;
+#ifdef _WIN32
+    {
+        unsigned int attempt;
+        if (manifest_should_fail(ML_DATASET_MANIFEST_FAULT_REPLACE)) return 0;
+        for (attempt = 0u; attempt < 16u; ++attempt) {
+            DWORD error;
+            if (MoveFileExA(temporary, destination,
+                            MOVEFILE_REPLACE_EXISTING |
+                                MOVEFILE_WRITE_THROUGH)) {
+                return 1;
+            }
+            error = GetLastError();
+            if ((error != ERROR_ACCESS_DENIED &&
+                 error != ERROR_SHARING_VIOLATION) ||
+                attempt == 15u) {
+                return 0;
+            }
+            Sleep(1u);
+        }
+        return 0;
+    }
+#else
+    {
+        char* slash = strrchr(temporary, '/');
+        int directory;
+        int ok;
+        if (slash == NULL) {
+            directory = open(".", O_RDONLY);
+        } else if (slash == temporary) {
+            directory = open("/", O_RDONLY);
+        } else {
+            const char saved = *slash;
+            *slash = '\0';
+            directory = open(temporary, O_RDONLY);
+            *slash = saved;
+        }
+        if (directory < 0) return 0;
+        if (manifest_should_fail(ML_DATASET_MANIFEST_FAULT_REPLACE) ||
+            rename(temporary, destination) != 0) {
+            (void)close(directory);
+            return 0;
+        }
+        ok = fsync(directory) == 0;
+        if (close(directory) != 0) ok = 0;
+        return ok;
+    }
+#endif
+}
+
+static int manifest_cleanup_temporary(const char* temporary) {
+    int removed;
+    int injected;
+    errno = 0;
+    removed = remove(temporary) == 0 || errno == ENOENT;
+    injected = manifest_should_fail(ML_DATASET_MANIFEST_FAULT_CLEANUP);
+    return removed && !injected;
+}
+
+static ml_status manifest_atomic_write(const char* path,
+                                       size_t path_length,
+                                       const uint8_t* data,
+                                       size_t size) {
+    char* temporary = NULL;
+    FILE* file = manifest_open_temporary(path, path_length, &temporary);
+    int ok;
+    int cleanup_ok = 1;
+    if (file == NULL) {
+        return g_manifest_fault.fault == ML_DATASET_MANIFEST_FAULT_ALLOCATE
+                   ? ML_STATUS_ERROR
+                   : ML_STATUS_IO_ERROR;
+    }
+
+    if (manifest_should_fail(ML_DATASET_MANIFEST_FAULT_WRITE)) {
+        const size_t short_size = size > 0u ? size - 1u : 0u;
+        ok = fwrite(data, 1u, short_size, file) == size;
+    } else {
+        ok = fwrite(data, 1u, size, file) == size;
+    }
+    if (ok && (manifest_should_fail(ML_DATASET_MANIFEST_FAULT_FLUSH) ||
+               fflush(file) != 0)) {
+        ok = 0;
+    }
+    if (ok && !manifest_sync_file(file)) ok = 0;
+    if (fclose(file) != 0 ||
+        manifest_should_fail(ML_DATASET_MANIFEST_FAULT_CLOSE)) {
+        ok = 0;
+    }
+    if (ok && manifest_cleanup_fault_pending()) ok = 0;
+    if (ok) ok = manifest_replace_file(temporary, path);
+    if (!ok) cleanup_ok = manifest_cleanup_temporary(temporary);
+    free(temporary);
+    return ok && cleanup_ok ? ML_STATUS_OK : ML_STATUS_IO_ERROR;
+}
+
+ml_status ml_dataset_manifest_save_file(
+    const char* path,
+    const ml_dataset_manifest_record* records,
+    size_t record_count) {
+    ml_dataset_manifest_audit audit;
+    uint8_t* encoded;
+    size_t path_length;
+    size_t encoded_size;
+    size_t produced_size = 0u;
+    ml_status status;
+    if (!manifest_path_length(path, &path_length) || records == NULL ||
+        record_count == 0u ||
+        record_count > ML_DATASET_MANIFEST_MAX_RECORDS ||
+        record_count > SIZE_MAX / sizeof(*records) ||
+        ml_dataset_manifest_serialized_size(record_count, &encoded_size) !=
+            ML_STATUS_OK ||
+        encoded_size > ML_DATASET_MANIFEST_MAX_FILE_BYTES) {
+        return ML_STATUS_INVALID_ARGUMENT;
+    }
+    status = ml_dataset_manifest_validate(records, record_count, &audit);
+    if (status != ML_STATUS_OK) return status;
+    encoded = (uint8_t*)manifest_malloc(encoded_size);
+    if (encoded == NULL) return ML_STATUS_ERROR;
+    status = ml_dataset_manifest_serialize(records, record_count, encoded,
+                                           encoded_size, &produced_size);
+    if (status == ML_STATUS_OK && produced_size != encoded_size) {
+        status = ML_STATUS_INVALID_STATE;
+    }
+    if (status == ML_STATUS_OK) {
+        status = manifest_atomic_write(path, path_length, encoded, encoded_size);
+    }
+    free(encoded);
+    return status;
+}
+
+static ml_status manifest_read_file(const char* path,
+                                    uint8_t** output_data,
+                                    size_t* output_size) {
+    FILE* file;
+    long file_length;
+    uint8_t* data = NULL;
+    ml_status status = ML_STATUS_OK;
+    int close_failed;
+    if (manifest_should_fail(ML_DATASET_MANIFEST_FAULT_OPEN)) {
+        return ML_STATUS_IO_ERROR;
+    }
+    file = fopen(path, "rb");
+    if (file == NULL) return ML_STATUS_IO_ERROR;
+    if (fseek(file, 0L, SEEK_END) != 0 ||
+        (file_length = ftell(file)) < 0L ||
+        (uint64_t)file_length > ML_DATASET_MANIFEST_MAX_FILE_BYTES ||
+        (size_t)file_length < ML_DATASET_MANIFEST_HEADER_SIZE +
+                                  ML_DATASET_MANIFEST_FOOTER_SIZE ||
+        fseek(file, 0L, SEEK_SET) != 0) {
+        status = ML_STATUS_INVALID_STATE;
+    }
+    if (status == ML_STATUS_OK) {
+        data = (uint8_t*)manifest_malloc((size_t)file_length);
+        if (data == NULL) status = ML_STATUS_ERROR;
+    }
+    if (status == ML_STATUS_OK) {
+        size_t read_size;
+        if (manifest_should_fail(ML_DATASET_MANIFEST_FAULT_READ)) {
+            const size_t short_size = (size_t)file_length - 1u;
+            read_size = fread(data, 1u, short_size, file);
+        } else {
+            read_size = fread(data, 1u, (size_t)file_length, file);
+        }
+        if (read_size != (size_t)file_length || ferror(file)) {
+            status = ML_STATUS_IO_ERROR;
+        } else {
+            const int trailing = fgetc(file);
+            if (ferror(file)) {
+                status = ML_STATUS_IO_ERROR;
+            } else if (trailing != EOF) {
+                status = ML_STATUS_INVALID_STATE;
+            }
+        }
+    }
+    close_failed = fclose(file) != 0;
+    if (manifest_should_fail(ML_DATASET_MANIFEST_FAULT_CLOSE)) close_failed = 1;
+    if (close_failed) status = ML_STATUS_IO_ERROR;
+    if (status != ML_STATUS_OK) {
+        free(data);
+        return status;
+    }
+    *output_data = data;
+    *output_size = (size_t)file_length;
+    return ML_STATUS_OK;
+}
+
+ml_status ml_dataset_manifest_load_file(
+    const char* path,
+    ml_dataset_manifest_record* output_records,
+    size_t record_capacity,
+    size_t* output_count) {
+    uint8_t* encoded = NULL;
+    size_t encoded_size = 0u;
+    size_t path_length;
+    ml_status status;
+    if (!manifest_path_length(path, &path_length) || output_records == NULL ||
+        output_count == NULL || record_capacity == 0u ||
+        record_capacity > ML_DATASET_MANIFEST_MAX_RECORDS ||
+        record_capacity > SIZE_MAX / sizeof(*output_records) ||
+        manifest_ranges_overlap(path, path_length + 1u, output_records,
+                                record_capacity * sizeof(*output_records)) ||
+        manifest_ranges_overlap(path, path_length + 1u, output_count,
+                                sizeof(*output_count)) ||
+        manifest_ranges_overlap(output_records,
+                                record_capacity * sizeof(*output_records),
+                                output_count, sizeof(*output_count))) {
+        return ML_STATUS_INVALID_ARGUMENT;
+    }
+    status = manifest_read_file(path, &encoded, &encoded_size);
+    if (status != ML_STATUS_OK) return status;
+    if (encoded_size < ML_DATASET_MANIFEST_HEADER_SIZE +
+                           ML_DATASET_MANIFEST_FOOTER_SIZE ||
+        memcmp(encoded, "TEZM", 4u) != 0 ||
+        manifest_get_u32_le(encoded + 4u) !=
+            ML_DATASET_MANIFEST_FORMAT_VERSION ||
+        manifest_get_u64_le(encoded + 8u) == 0u ||
+        manifest_get_u64_le(encoded + 8u) > (uint64_t)record_capacity) {
+        status = manifest_get_u64_le(encoded + 8u) >
+                         (uint64_t)record_capacity
+                     ? ML_STATUS_INVALID_ARGUMENT
+                     : ML_STATUS_INVALID_STATE;
+    } else {
+        status = ml_dataset_manifest_deserialize(
+            output_records, record_capacity, output_count, encoded,
+            encoded_size);
+        if (status != ML_STATUS_OK) status = ML_STATUS_INVALID_STATE;
+    }
+    free(encoded);
+    return status;
 }
 
 static ml_status manifest_record_prepare(

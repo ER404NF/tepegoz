@@ -2147,6 +2147,25 @@ chosen for bounded, allocation-free transactional behavior. Large-scale
 manifests will require a separately profiled streaming/indexed design rather
 than weakening this canonical contract.
 
+Canonical TEZM files are capped at 256 MiB and use the same durable publication
+ordering as checkpoints: an exclusively created same-directory temporary file
+is completely written, flushed, platform-synchronized, and closed before atomic
+replacement. Windows uses write-through replacement; POSIX synchronizes the
+containing directory after rename. All pre-replacement failures preserve an
+existing destination and attempt to remove only the writer-owned temporary
+file. A post-rename POSIX directory-sync failure is still reported even though
+the new complete file may already be visible. This is a software ordering
+contract, not physical power-loss certification.
+
+File loading first enforces the fixed size limit and checked `long`/`size_t`/
+`uint64_t` conversions, then reads and closes the exact file before invoking the
+transactional TEZM decoder. Malformed content, insufficient caller capacity,
+allocation failure, and open/read/close failure leave caller records and count
+unchanged. Deterministic seams cover allocation, open, partial read/write,
+flush, file sync, close, replacement, and cleanup. Cleanup injection reports an
+error but still performs the real removal so tests do not manufacture leaked
+staging files.
+
 ## Milestone gates
 
 `ml_milestone_gate.c` prints a PASS/FAIL report per milestone. Each gate
