@@ -790,6 +790,7 @@ ml_status ml_dataset_materialize_top_dataset(
     ml_dataset_reconciliation reconciliation;
     pipeline_entry* order = NULL;
     top_dataset staged;
+    uint8_t manifest_digest[ML_SHA256_DIGEST_SIZE];
     uint8_t* prior_tokens;
     size_t records_bytes;
     size_t total_bytes;
@@ -827,6 +828,10 @@ ml_status ml_dataset_materialize_top_dataset(
     if (status != ML_STATUS_OK) return status;
     status = ml_dataset_manifest_validate(accepted_records, record_count,
                                           &audit);
+    if (status != ML_STATUS_OK) return status;
+    status = ml_dataset_manifest_compute_identity(accepted_records,
+                                                  record_count,
+                                                  manifest_digest);
     if (status != ML_STATUS_OK) return status;
     if (audit.split_bytes[0] > (uint64_t)SIZE_MAX ||
         audit.split_bytes[1] > (uint64_t)SIZE_MAX ||
@@ -876,6 +881,12 @@ ml_status ml_dataset_materialize_top_dataset(
     staged.val_n = (size_t)audit.split_bytes[1];
     staged.test_n = (size_t)audit.split_bytes[2];
     staged.tokenizer = accepted_records[0].tokenizer;
+    staged.identity.version = TOP_DATASET_IDENTITY_VERSION;
+    staged.identity.kind = TOP_DATASET_IDENTITY_KIND_MANIFEST;
+    staged.identity.manifest_format_version =
+        ML_DATASET_MANIFEST_FORMAT_VERSION;
+    staged.identity.filter_version = accepted_records[0].filter_version;
+    memcpy(staged.identity.digest, manifest_digest, sizeof(manifest_digest));
     if (offset != total_bytes || !top_dataset_is_valid(&staged)) {
         free(staged.tokens);
         return ML_STATUS_INVALID_STATE;

@@ -148,6 +148,7 @@ static ml_status top_dataset_test_split_three(void) {
     for (i = 0u; i < sizeof(tokens); ++i) {
         tokens[i] = (uint8_t)i;
     }
+    top_dataset_identity_set_empty(&ds.identity);
     ds.tokens = tokens;
     ds.n = 10u;
     ds.train_n = 0u;
@@ -176,6 +177,7 @@ static ml_status top_dataset_test_split_three(void) {
         return ML_STATUS_ERROR;
     }
 
+    top_dataset_identity_set_empty(&short_ds.identity);
     short_ds.tokens = short_tokens;
     short_ds.n = sizeof(short_tokens);
     short_ds.train_n = 0u;
@@ -446,6 +448,7 @@ static ml_status top_dataset_test_three_way_sampling(void) {
     for (row = 0; row < (int)sizeof(tokens); ++row) {
         tokens[row] = (uint8_t)row;
     }
+    top_dataset_identity_set_empty(&ds.identity);
     ds.tokens = tokens;
     ds.n = sizeof(tokens);
     ds.train_n = 0u;
@@ -635,6 +638,7 @@ static ml_status top_dataset_test_sampling_rejects_modulo_remainder(void) {
         tokens[i] = (uint8_t)i;
     }
 
+    top_dataset_identity_set_empty(&ds.identity);
     ds.tokens = tokens;
     ds.n = 11u;
     ds.train_n = 0u;
@@ -676,6 +680,7 @@ static ml_status top_dataset_test_sampling_rejects_overlapping_storage(void) {
     } rng_buffer_alias;
     uint32_t state_before;
 
+    top_dataset_identity_set_empty(&ds.identity);
     ds.tokens = tokens;
     ds.n = 4u;
     ds.train_n = 0u;
@@ -732,6 +737,7 @@ static ml_status top_dataset_test_sampling_rejects_overlapping_storage(void) {
         return ML_STATUS_ERROR;
     }
 
+    top_dataset_identity_set_empty(&alias_ds.identity);
     alias_ds.tokens = rng_buffer_alias.bytes;
     alias_ds.n = sizeof(rng_buffer_alias.bytes);
     alias_ds.train_n = 0u;

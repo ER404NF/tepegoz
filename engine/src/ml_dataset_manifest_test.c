@@ -400,6 +400,9 @@ static ml_status manifest_test_container_codec(void) {
     uint8_t repeated[MANIFEST_TEST_CONTAINER_SIZE];
     uint8_t corrupt[MANIFEST_TEST_CONTAINER_SIZE];
     uint8_t unchanged[MANIFEST_TEST_CONTAINER_SIZE];
+    uint8_t identity[ML_SHA256_DIGEST_SIZE];
+    uint8_t repeated_identity[ML_SHA256_DIGEST_SIZE];
+    uint8_t identity_before[ML_SHA256_DIGEST_SIZE];
     size_t encoded_size = 0u;
     size_t repeated_size = 0u;
     size_t decoded_count = 0u;
@@ -435,9 +438,18 @@ static ml_status manifest_test_container_codec(void) {
         ml_dataset_manifest_serialize(
             permuted, 3u, repeated, sizeof(repeated), &repeated_size) !=
             ML_STATUS_OK ||
+        ml_dataset_manifest_compute_identity(records, 3u, identity) !=
+            ML_STATUS_OK ||
+        ml_dataset_manifest_compute_identity(permuted, 3u,
+                                             repeated_identity) !=
+            ML_STATUS_OK ||
         encoded_size != MANIFEST_TEST_CONTAINER_SIZE ||
         repeated_size != MANIFEST_TEST_CONTAINER_SIZE ||
         memcmp(encoded, repeated, sizeof(encoded)) != 0 ||
+        memcmp(identity, repeated_identity, sizeof(identity)) != 0 ||
+        memcmp(identity,
+               encoded + encoded_size - ML_DATASET_MANIFEST_FOOTER_SIZE,
+               sizeof(identity)) != 0 ||
         memcmp(encoded, "TEZM", 4u) != 0 ||
         manifest_test_get_u32_le(encoded + 4u) !=
             ML_DATASET_MANIFEST_FORMAT_VERSION ||
@@ -460,12 +472,17 @@ static ml_status manifest_test_container_codec(void) {
     memcpy(invalid[2].sha256, invalid[0].sha256, ML_SHA256_DIGEST_SIZE);
     memset(repeated, 0xa5, sizeof(repeated));
     memcpy(unchanged, repeated, sizeof(unchanged));
+    memset(identity, 0xa5, sizeof(identity));
+    memcpy(identity_before, identity, sizeof(identity_before));
     repeated_size = 777u;
     if (ml_dataset_manifest_serialize(
             invalid, 3u, repeated, sizeof(repeated), &repeated_size) !=
             ML_STATUS_INVALID_STATE ||
+        ml_dataset_manifest_compute_identity(invalid, 3u, identity) !=
+            ML_STATUS_INVALID_STATE ||
         repeated_size != 777u ||
-        memcmp(repeated, unchanged, sizeof(repeated)) != 0) {
+        memcmp(repeated, unchanged, sizeof(repeated)) != 0 ||
+        memcmp(identity, identity_before, sizeof(identity)) != 0) {
         return ML_STATUS_ERROR;
     }
 

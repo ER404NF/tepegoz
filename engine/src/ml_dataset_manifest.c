@@ -371,6 +371,70 @@ ml_status ml_dataset_manifest_serialize(
     return ML_STATUS_OK;
 }
 
+ml_status ml_dataset_manifest_compute_identity(
+    const ml_dataset_manifest_record* records,
+    size_t record_count,
+    uint8_t output_digest[ML_SHA256_DIGEST_SIZE]) {
+    ml_dataset_manifest_audit audit;
+    ml_sha256_context sha;
+    uint8_t header[ML_DATASET_MANIFEST_HEADER_SIZE];
+    uint8_t record_bytes[ML_DATASET_MANIFEST_RECORD_SERIALIZED_SIZE];
+    uint8_t staged_digest[ML_SHA256_DIGEST_SIZE];
+    const char* previous_source = NULL;
+    size_t ignored_size;
+    size_t record_size;
+    size_t i;
+    if (records == NULL || output_digest == NULL ||
+        record_count > SIZE_MAX / sizeof(*records) ||
+        ml_dataset_manifest_serialized_size(record_count, &ignored_size) !=
+            ML_STATUS_OK ||
+        manifest_ranges_overlap(records, record_count * sizeof(*records),
+                                output_digest, ML_SHA256_DIGEST_SIZE)) {
+        return ML_STATUS_INVALID_ARGUMENT;
+    }
+    if (ml_dataset_manifest_validate(records, record_count, &audit) !=
+        ML_STATUS_OK) {
+        return ML_STATUS_INVALID_STATE;
+    }
+    memcpy(header, "TEZM", 4u);
+    manifest_put_u32_le(header + 4u, ML_DATASET_MANIFEST_FORMAT_VERSION);
+    manifest_put_u64_le(header + 8u, (uint64_t)record_count);
+    manifest_put_u32_le(header + 16u,
+                        ML_DATASET_MANIFEST_RECORD_SERIALIZED_SIZE);
+    manifest_put_u32_le(header + 20u, 0u);
+    if (ml_sha256_init(&sha) != ML_STATUS_OK ||
+        ml_sha256_update(&sha, header, sizeof(header)) != ML_STATUS_OK) {
+        return ML_STATUS_INVALID_STATE;
+    }
+    for (i = 0u; i < record_count; ++i) {
+        size_t selected = SIZE_MAX;
+        size_t j;
+        for (j = 0u; j < record_count; ++j) {
+            if ((previous_source == NULL ||
+                 strcmp(records[j].source, previous_source) > 0) &&
+                (selected == SIZE_MAX ||
+                 strcmp(records[j].source, records[selected].source) < 0)) {
+                selected = j;
+            }
+        }
+        if (selected == SIZE_MAX ||
+            ml_dataset_manifest_record_serialize(
+                &records[selected], record_bytes, sizeof(record_bytes),
+                &record_size) != ML_STATUS_OK ||
+            record_size != sizeof(record_bytes) ||
+            ml_sha256_update(&sha, record_bytes, sizeof(record_bytes)) !=
+                ML_STATUS_OK) {
+            return ML_STATUS_INVALID_STATE;
+        }
+        previous_source = records[selected].source;
+    }
+    if (ml_sha256_final(&sha, staged_digest) != ML_STATUS_OK) {
+        return ML_STATUS_INVALID_STATE;
+    }
+    memcpy(output_digest, staged_digest, sizeof(staged_digest));
+    return ML_STATUS_OK;
+}
+
 ml_status ml_dataset_manifest_deserialize(
     ml_dataset_manifest_record* output_records,
     size_t record_capacity,

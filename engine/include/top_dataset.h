@@ -5,8 +5,28 @@
 #include <stdint.h>
 
 #include "ml_rng.h"
+#include "ml_sha256.h"
 #include "ml_status.h"
 #include "ml_tokenizer.h"
+
+#define TOP_DATASET_IDENTITY_VERSION 1u
+#define TOP_DATASET_IDENTITY_KIND_MANIFEST 1u
+
+/*
+ * Exact-zero means no manifest identity (the legacy raw-file path). A present
+ * v1 identity binds the canonical TEZM digest plus its format/filter versions.
+ * This is value-only metadata; it owns no storage.
+ */
+typedef struct {
+    uint32_t version;
+    uint32_t kind;
+    uint32_t manifest_format_version;
+    uint32_t filter_version;
+    uint8_t digest[ML_SHA256_DIGEST_SIZE];
+} top_dataset_identity;
+
+_Static_assert(sizeof(top_dataset_identity) == 48u,
+               "dataset identity must not contain padding");
 
 /*
  * Raw byte-level dataset.
@@ -31,7 +51,14 @@ typedef struct {
     size_t test_n;
     /* Canonical identity for tokens. Empty when the dataset is empty. */
     ml_tokenizer tokenizer;
+    /* Exact-zero for raw-file datasets; present for manifest materialization. */
+    top_dataset_identity identity;
 } top_dataset;
+
+void top_dataset_identity_set_empty(top_dataset_identity* identity);
+int top_dataset_identity_is_valid(const top_dataset_identity* identity);
+int top_dataset_identity_equal(const top_dataset_identity* a,
+                               const top_dataset_identity* b);
 
 /*
  * Byte-level supervised batch.
@@ -54,8 +81,9 @@ typedef struct {
 void top_dataset_set_empty(top_dataset* ds);
 /*
  * Accepts either the exact empty state or a non-empty allocation with a
- * canonical tokenizer and either no split, one exact train/validation split,
- * or one exact train/validation/test split. Every populated split is nonempty.
+ * canonical tokenizer, a structurally valid optional manifest identity, and
+ * either no split, one exact train/validation split, or one exact
+ * train/validation/test split. Every populated split is nonempty.
  */
 int top_dataset_is_valid(const top_dataset* ds);
 /*

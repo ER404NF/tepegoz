@@ -151,4 +151,6 @@ split-local order and identity, and the correctness sampler chooses only
 within-source windows while fully reauthenticating the selected source before
 committing output or RNG state. This avoids a corpus-sized copy but is
 O(selected-source bytes) per sample; training/checkpoint/CLI integration is
-still in progress.
+still in progress. Bounded manifest materialization now also carries a
+value-only identity consisting of TEZM/filter versions and the exact canonical
+TEZM SHA-256; legacy raw-file datasets retain an explicit absent identity.

@@ -369,6 +369,7 @@ static ml_status pipeline_test_materialize_top_dataset(void) {
     top_dataset dataset;
     top_dataset before;
     uint8_t prior_bytes[256];
+    uint8_t manifest_digest[ML_SHA256_DIGEST_SIZE];
     size_t accepted_count = 0u;
     size_t expected_size;
     size_t offset;
@@ -381,6 +382,8 @@ static ml_status pipeline_test_materialize_top_dataset(void) {
             PIPELINE_TEST_RECORDS, &accepted_count,
             &reconciliation) != ML_STATUS_OK ||
         accepted_count != PIPELINE_ACCEPTED_RECORDS ||
+        ml_dataset_manifest_compute_identity(
+            accepted, accepted_count, manifest_digest) != ML_STATUS_OK ||
         ml_dataset_materialize_top_dataset(accepted, accepted_count,
                                            &dataset) != ML_STATUS_OK) {
         goto cleanup;
@@ -393,6 +396,13 @@ static ml_status pipeline_test_materialize_top_dataset(void) {
             (sizeof(k_train) - 1u) + (sizeof(k_near_keep) - 1u) ||
         dataset.val_n != sizeof(k_validation) - 1u ||
         dataset.test_n != sizeof(k_test) - 1u ||
+        dataset.identity.version != TOP_DATASET_IDENTITY_VERSION ||
+        dataset.identity.kind != TOP_DATASET_IDENTITY_KIND_MANIFEST ||
+        dataset.identity.manifest_format_version !=
+            ML_DATASET_MANIFEST_FORMAT_VERSION ||
+        dataset.identity.filter_version != ML_DATASET_FILTER_VERSION ||
+        memcmp(dataset.identity.digest, manifest_digest,
+               sizeof(manifest_digest)) != 0 ||
         memcmp(dataset.tokens + offset, k_train,
                sizeof(k_train) - 1u) != 0) {
         goto cleanup;

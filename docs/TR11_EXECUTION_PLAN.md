@@ -216,7 +216,7 @@ suite pass. Hosted evidence must reference the final commit, not the baseline.
 | Versioned filtering/contamination policy | COMPLETE | PASS | Debug and Release 12/12 PASS | run 43634570979: 10/10 PASS |
 | Deterministic streamed/sharded materialization | COMPLETE - bounded adapter plus authenticated logical-source shard plan/sampler | PASS | fresh Debug and Release 12/12 PASS | NOT RUN |
 | Exact reconciliation | COMPLETE - policy/source/split/reason/shard totals | PASS | fresh Debug and Release 12/12 PASS | NOT RUN |
-| Training/checkpoint/CLI integration | NOT STARTED | NOT RUN | NOT RUN | NOT RUN |
+| Training/checkpoint/CLI integration | IN PROGRESS - canonical dataset identity reaches bounded materialization; checkpoint/CLI migration open | PASS for identity foundation | fresh Debug and Release 12/12 PASS | NOT RUN |
 | Tokenizer comparison decision | NOT STARTED | NOT RUN | NOT RUN | NOT RUN |
 | TR11 aggregate gate | NOT STARTED | NOT RUN | NOT RUN | NOT RUN |
 

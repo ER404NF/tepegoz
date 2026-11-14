@@ -8,6 +8,27 @@
 static int top_dataset_memory_ranges_overlap(const void* a, size_t a_bytes,
                                              const void* b, size_t b_bytes);
 
+void top_dataset_identity_set_empty(top_dataset_identity* identity) {
+    if (identity != NULL) memset(identity, 0, sizeof(*identity));
+}
+
+int top_dataset_identity_is_valid(const top_dataset_identity* identity) {
+    top_dataset_identity empty;
+    if (identity == NULL) return 0;
+    memset(&empty, 0, sizeof(empty));
+    if (memcmp(identity, &empty, sizeof(empty)) == 0) return 1;
+    return identity->version == TOP_DATASET_IDENTITY_VERSION &&
+           identity->kind == TOP_DATASET_IDENTITY_KIND_MANIFEST &&
+           identity->manifest_format_version != 0u &&
+           identity->filter_version != 0u;
+}
+
+int top_dataset_identity_equal(const top_dataset_identity* a,
+                               const top_dataset_identity* b) {
+    return a != NULL && b != NULL &&
+           memcmp(a, b, sizeof(*a)) == 0;
+}
+
 void top_dataset_set_empty(top_dataset* ds) {
     if (ds == NULL) {
         return;
@@ -19,6 +40,7 @@ void top_dataset_set_empty(top_dataset* ds) {
     ds->val_n = 0;
     ds->test_n = 0;
     ml_tokenizer_set_empty(&ds->tokenizer);
+    top_dataset_identity_set_empty(&ds->identity);
 }
 
 int top_dataset_is_valid(const top_dataset* ds) {
@@ -31,9 +53,12 @@ int top_dataset_is_valid(const top_dataset* ds) {
                ds->tokenizer.version == 0u && ds->tokenizer.kind == 0u &&
                ds->tokenizer.vocab_size == 0u && ds->tokenizer.bos_token == 0u &&
                ds->tokenizer.eos_token == 0u && ds->tokenizer.pad_token == 0u &&
-               ds->tokenizer.unk_token == 0u;
+               ds->tokenizer.unk_token == 0u &&
+               top_dataset_identity_is_valid(&ds->identity) &&
+               ds->identity.version == 0u;
     }
-    if (ds->n == 0u || !ml_tokenizer_is_valid(&ds->tokenizer)) {
+    if (ds->n == 0u || !ml_tokenizer_is_valid(&ds->tokenizer) ||
+        !top_dataset_identity_is_valid(&ds->identity)) {
         return 0;
     }
     if (ds->train_n == 0u && ds->val_n == 0u && ds->test_n == 0u) {

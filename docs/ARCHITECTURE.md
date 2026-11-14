@@ -2245,6 +2245,18 @@ must demonstrate bit-for-bit sampling equivalence plus safe cache invalidation
 before adoption. Training/checkpoint/CLI connection remains a separate TR11
 step.
 
+The dataset identity connection is value-only and has an exact-zero legacy
+raw-file state. Manifest materialization installs identity v1 containing the
+identity kind, TEZM format version, filter version, and the canonical TEZM
+footer SHA-256. The digest is computed by streaming the canonical header and
+source-sorted TEZR encodings through SHA-256, so it is byte-identical to the
+serialized footer without allocating the complete container. Invalid policy,
+aliasing, or encoding failure preserves the caller digest. The bounded adapter
+stages this identity with tokens, split sizes, and tokenizer, and publishes all
+fields together only after the complete source copy validates. Checkpoint
+formats still require an explicit version migration before three-way datasets
+can train or resume.
+
 ## Milestone gates
 
 `ml_milestone_gate.c` prints a PASS/FAIL report per milestone. Each gate

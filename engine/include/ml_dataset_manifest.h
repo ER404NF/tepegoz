@@ -110,6 +110,16 @@ ml_status ml_dataset_manifest_serialize(
     size_t* output_size);
 
 /*
+ * Compute the canonical TEZM footer SHA-256 without materializing the complete
+ * container. Input order is irrelevant. The manifest must pass the accepted
+ * policy gate. Failure preserves output_digest.
+ */
+ml_status ml_dataset_manifest_compute_identity(
+    const ml_dataset_manifest_record* records,
+    size_t record_count,
+    uint8_t output_digest[ML_SHA256_DIGEST_SIZE]);
+
+/*
  * Decode a canonical, policy-valid TEZM v1 container into caller storage.
  * record_capacity is measured in records. Failure preserves every output
  * record and output_count; success publishes records in canonical source order.

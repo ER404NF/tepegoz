@@ -2028,6 +2028,17 @@ and every allocation point. The path is bounded in memory but intentionally
 O(selected-source bytes) per sample. Training/checkpoint/CLI dataset identity
 and the tokenizer comparison remain open.
 
+Fifteenth verified bounded step: `top_dataset` now carries an optional
+value-only dataset identity. Legacy raw-file datasets retain an exact-zero
+identity. Manifest materialization installs identity v1 containing the TEZM
+format version, filter version, and canonical TEZM footer SHA-256 in the same
+transaction as tokens, three-way split sizes, and tokenizer. The digest is
+computed in bounded memory from the canonical header plus source-sorted TEZR
+records and matches serialized TEZM output for input permutations. Focused
+tests cover exact digest equivalence, invalid-manifest output preservation,
+materialized identity, and prior-dataset preservation. Checkpoint persistence
+and resume enforcement remain open.
+
 Decision gate:
 
 - Compare byte-level tokens with a versioned subword tokenizer using compression
