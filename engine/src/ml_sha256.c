@@ -1,6 +1,7 @@
 #include "ml_sha256.h"
 
 #include <limits.h>
+#include <stdio.h>
 #include <string.h>
 
 #define ML_SHA256_INITIALIZED UINT32_C(0x53483236)
@@ -193,5 +194,54 @@ ml_status ml_sha256_digest(const uint8_t* data,
     if (status == ML_STATUS_OK) status = ml_sha256_update(&context, data, size);
     if (status == ML_STATUS_OK) status = ml_sha256_final(&context, digest);
     if (status == ML_STATUS_OK) memcpy(output, digest, sizeof(digest));
+    return status;
+}
+
+ml_status ml_sha256_file(const char* path,
+                         uint8_t output[ML_SHA256_DIGEST_SIZE],
+                         uint64_t* out_size) {
+    FILE* file;
+    ml_sha256_context context;
+    uint8_t buffer[32768];
+    uint8_t digest[ML_SHA256_DIGEST_SIZE];
+    uint64_t total = 0u;
+    ml_status status = ML_STATUS_OK;
+    size_t path_size;
+    if (path == NULL || output == NULL || out_size == NULL) {
+        return ML_STATUS_INVALID_ARGUMENT;
+    }
+    path_size = strlen(path) + 1u;
+    if (path_size == 1u ||
+        sha256_ranges_overlap(path, path_size, output, ML_SHA256_DIGEST_SIZE) ||
+        sha256_ranges_overlap(path, path_size, out_size, sizeof(*out_size)) ||
+        sha256_ranges_overlap(output, ML_SHA256_DIGEST_SIZE,
+                              out_size, sizeof(*out_size))) {
+        return ML_STATUS_INVALID_ARGUMENT;
+    }
+    file = fopen(path, "rb");
+    if (file == NULL) return ML_STATUS_IO_ERROR;
+    status = ml_sha256_init(&context);
+    while (status == ML_STATUS_OK) {
+        const size_t bytes_read = fread(buffer, 1u, sizeof(buffer), file);
+        if (bytes_read > 0u) {
+            if (total > UINT64_MAX - (uint64_t)bytes_read) {
+                status = ML_STATUS_INVALID_ARGUMENT;
+                break;
+            }
+            status = ml_sha256_update(&context, buffer, bytes_read);
+            total += (uint64_t)bytes_read;
+        }
+        if (bytes_read < sizeof(buffer)) {
+            if (ferror(file)) status = ML_STATUS_IO_ERROR;
+            else if (!feof(file)) status = ML_STATUS_IO_ERROR;
+            break;
+        }
+    }
+    if (status == ML_STATUS_OK) status = ml_sha256_final(&context, digest);
+    if (fclose(file) != 0 && status == ML_STATUS_OK) status = ML_STATUS_IO_ERROR;
+    if (status == ML_STATUS_OK) {
+        memcpy(output, digest, sizeof(digest));
+        *out_size = total;
+    }
     return status;
 }

@@ -2085,8 +2085,10 @@ evidence. `ml_sha256` is an allocation-free C11 streaming implementation with a
 explicit alias rejection, and one-shot overlapping input/output support. Known-
 answer tests include empty input, standard short and multi-block vectors, one
 million `a` bytes, chunk-boundary equivalence, overflow rejection, and failure
-preservation. File hashing and manifest serialization remain subsequent bounded
-connections.
+preservation. `ml_sha256_file` supplies the first connection: it streams in
+fixed memory, records an exact `uint64_t` byte count, rejects overlapping path/
+output storage, and commits digest and size only after successful EOF and close.
+Manifest serialization remains subsequent work.
 
 ## Milestone gates
 

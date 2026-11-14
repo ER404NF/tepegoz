@@ -128,11 +128,54 @@ static ml_status sha256_test_rejects_invalid_without_mutation(void) {
     return ML_STATUS_OK;
 }
 
+static ml_status sha256_test_file_streaming(void) {
+    const char* path = "ml_sha256_file_test.bin";
+    const char* missing = "ml_sha256_missing_file.bin";
+    static const uint8_t content[] = { 'a', 'b', 'c' };
+    uint8_t digest[ML_SHA256_DIGEST_SIZE];
+    uint8_t before[ML_SHA256_DIGEST_SIZE];
+    uint64_t size = UINT64_C(0xA5A5A5A5);
+    FILE* file = fopen(path, "wb");
+    ml_status result = ML_STATUS_ERROR;
+    (void)remove(missing);
+    if (file == NULL) return ML_STATUS_ERROR;
+    if (fwrite(content, 1u, sizeof(content), file) != sizeof(content)) {
+        (void)fclose(file);
+        (void)remove(path);
+        return ML_STATUS_ERROR;
+    }
+    if (fclose(file) != 0) {
+        (void)remove(path);
+        return ML_STATUS_ERROR;
+    }
+    memset(digest, 0xA5, sizeof(digest));
+    memcpy(before, digest, sizeof(before));
+    if (ml_sha256_file(path, digest, &size) != ML_STATUS_OK || size != 3u ||
+        !sha256_matches_hex(digest,
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")) {
+        goto done;
+    }
+    memset(digest, 0xA5, sizeof(digest));
+    memcpy(before, digest, sizeof(before));
+    size = UINT64_C(0xA5A5A5A5);
+    if (ml_sha256_file(missing, digest, &size) != ML_STATUS_IO_ERROR ||
+        memcmp(digest, before, sizeof(digest)) != 0 ||
+        size != UINT64_C(0xA5A5A5A5) ||
+        ml_sha256_file("", digest, &size) != ML_STATUS_INVALID_ARGUMENT) {
+        goto done;
+    }
+    result = ML_STATUS_OK;
+done:
+    (void)remove(path);
+    return result;
+}
+
 ml_status ml_run_sha256_tests(void) {
     if (sha256_test_known_answers() != ML_STATUS_OK ||
         sha256_test_streaming_and_nonmutating_final() != ML_STATUS_OK ||
         sha256_test_million_a() != ML_STATUS_OK ||
-        sha256_test_rejects_invalid_without_mutation() != ML_STATUS_OK) {
+        sha256_test_rejects_invalid_without_mutation() != ML_STATUS_OK ||
+        sha256_test_file_streaming() != ML_STATUS_OK) {
         printf("[FAIL] SHA-256 tests\n");
         return ML_STATUS_ERROR;
     }

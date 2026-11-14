@@ -1931,6 +1931,11 @@ length-overflow rejection, and output/context failure preservation are covered.
 File hashing, manifest serialization, split assignment, and policy enforcement
 remain open.
 
+Sixth verified bounded step: binary file hashing streams in fixed memory and
+publishes its SHA-256 plus exact byte count only after open, complete read, EOF,
+digest finalization, and close succeed. Missing/invalid inputs preserve both
+outputs. Manifest record construction and policy enforcement remain open.
+
 Decision gate:
 
 - Compare byte-level tokens with a versioned subword tokenizer using compression

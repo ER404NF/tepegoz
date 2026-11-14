@@ -44,4 +44,13 @@ ml_status ml_sha256_digest(const uint8_t* data,
                            size_t size,
                            uint8_t output[ML_SHA256_DIGEST_SIZE]);
 
+/*
+ * Stream a file in binary mode and return its digest and exact byte count.
+ * path, output, and out_size storage must be pairwise disjoint. Open, read,
+ * digest, and close must all succeed before either output is modified.
+ */
+ml_status ml_sha256_file(const char* path,
+                         uint8_t output[ML_SHA256_DIGEST_SIZE],
+                         uint64_t* out_size);
+
 #endif
