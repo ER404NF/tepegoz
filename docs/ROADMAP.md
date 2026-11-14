@@ -2015,6 +2015,19 @@ adapter enables current CPU trainers but is explicitly not the outstanding
 large-corpus sharded path; deterministic shard publication and shard totals
 remain open.
 
+Fourteenth verified bounded step: every accepted source is now one immutable
+logical shard, avoiding a second corpus-sized copy while retaining the TEZM as
+the transactionally published descriptor. A nonzero seed deterministically
+orders shards independently inside train, validation, and test and binds the
+seed, split, ordinal, and complete TEZR record into each shard identity. The
+reference sampler is uniform over valid within-source next-token windows,
+stages RNG/output, streams and reauthenticates the entire selected source, and
+never crosses a source boundary. Focused tests cover repeatability, seed
+separation, split totals, boundary isolation, plan corruption, source drift,
+and every allocation point. The path is bounded in memory but intentionally
+O(selected-source bytes) per sample. Training/checkpoint/CLI dataset identity
+and the tokenizer comparison remain open.
+
 Decision gate:
 
 - Compare byte-level tokens with a versioned subword tokenizer using compression

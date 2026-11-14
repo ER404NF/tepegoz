@@ -10,6 +10,7 @@
 
 #define ML_DATASET_POLICY_VERSION 1u
 #define ML_DATASET_IN_MEMORY_MAX_BYTES (256u * 1024u * 1024u)
+#define ML_DATASET_SHARD_PLAN_VERSION 1u
 
 typedef enum {
     ML_DATASET_REASON_ACCEPTED = 0,
@@ -45,7 +46,20 @@ typedef struct {
     uint64_t split_tokens[3];
     uint64_t reason_sources[ML_DATASET_REASON_COUNT];
     uint64_t reason_bytes[ML_DATASET_REASON_COUNT];
+    uint64_t shard_count;
+    uint64_t split_shards[3];
+    uint64_t split_shard_bytes[3];
 } ml_dataset_reconciliation;
+
+typedef struct {
+    size_t record_index;
+    uint32_t split;
+    uint32_t ordinal;
+    uint64_t seed;
+    uint64_t byte_size;
+    uint8_t order_key[ML_SHA256_DIGEST_SIZE];
+    uint8_t identity[ML_SHA256_DIGEST_SIZE];
+} ml_dataset_shard;
 
 const char* ml_dataset_reason_to_string(ml_dataset_reason reason);
 
@@ -108,5 +122,40 @@ ml_status ml_dataset_materialize_top_dataset(
     const ml_dataset_manifest_record* accepted_records,
     size_t record_count,
     top_dataset* output);
+
+/*
+ * Treat each authenticated accepted source as one immutable logical shard.
+ * accepted_records must be in strict canonical source order. A nonzero seed
+ * produces a deterministic split-local order key; test, validation, and train
+ * remain separate. Shard identity binds the seed, split, ordinal, and complete
+ * TEZR record. Failure preserves shards, shard_count, and reconciliation.
+ */
+ml_status ml_dataset_build_shard_plan(
+    const ml_dataset_manifest_record* accepted_records,
+    size_t record_count,
+    uint64_t seed,
+    ml_dataset_shard* shards,
+    size_t shard_capacity,
+    size_t* shard_count,
+    ml_dataset_reconciliation* reconciliation);
+
+/*
+ * Sample one next-token window uniformly across all valid windows in the
+ * selected split without crossing a source/shard boundary. The selected source
+ * is streamed and fully reauthenticated before context, target, or RNG state
+ * is committed. This correctness reference is O(source bytes) per sample and
+ * deliberately favors bounded memory and integrity over throughput.
+ */
+ml_status ml_dataset_sample_shards(
+    const ml_dataset_manifest_record* accepted_records,
+    size_t record_count,
+    const ml_dataset_shard* shards,
+    size_t shard_count,
+    top_dataset_partition partition,
+    ml_rng* rng,
+    size_t context_size,
+    uint8_t* context,
+    size_t context_capacity,
+    uint8_t* target);
 
 #endif

@@ -135,7 +135,7 @@ records canonically and binds the complete accepted manifest with SHA-256;
 bounded file save/load now use exclusive same-directory staging, complete
 flush/sync/close, atomic replacement, transactional decode, and deterministic
 allocation and I/O fault coverage. Physical power-loss durability is not
-certified. Manifest-driven source materialization remains in progress.
+certified.
 Candidate-source policy v1 also streams and reauthenticates each file, applies
 stable UTF-8/language/quality/fixed-unsafe-phrase/email-shaped-data and exact/
 formatting-only duplicate reasons, protects held-out splits by deterministic
@@ -145,5 +145,10 @@ language, safety, privacy, or semantic-similarity classifiers.
 Accepted outcomes can now be published as a permutation-independent canonical
 manifest and reauthenticated into a train/validation/test `top_dataset` for
 bounded experiments. That compatibility adapter streams one source at a time
-but caps the final contiguous corpus at 256 MiB; deterministic large-corpus
-shard publication remains in progress.
+but caps the final contiguous corpus at 256 MiB. For larger inputs, each
+accepted source is an immutable logical shard: a seeded plan gives independent
+split-local order and identity, and the correctness sampler chooses only
+within-source windows while fully reauthenticating the selected source before
+committing output or RNG state. This avoids a corpus-sized copy but is
+O(selected-source bytes) per sample; training/checkpoint/CLI integration is
+still in progress.

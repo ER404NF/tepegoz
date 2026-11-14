@@ -71,18 +71,25 @@ file offsets, and allocation sizes are checked before allocation or mutation.
 
 ### Materialization and sharding
 
-The production path streams one authenticated source at a time in canonical
-manifest order. It never requires all source files in memory simultaneously.
-Accepted token bytes are written to deterministic per-split shards capped by an
-explicit byte limit. A shard identity is SHA-256 over a versioned canonical
-header plus its exact bytes; shard ordinal and split are part of the header.
-The build commits its descriptor and shards only after every source, policy
-result, and reconciliation total validates. Temporary outputs are cleaned on
-failure and an existing published build is preserved.
+The reference large-corpus path treats every accepted source file as one
+immutable logical shard instead of copying the corpus into a second set of
+files. The transactionally published accepted TEZM is the shard descriptor;
+the source SHA-256 and byte count remain the content identity. A nonzero seed
+produces a versioned SHA-256 split-local order key. Each shard identity binds
+that seed, split, ordinal, and complete canonical TEZR record. Test,
+validation, and train never share an order or sampling domain.
+
+The reference sampler chooses uniformly across every valid next-token window
+in the requested split, never crosses a source boundary, streams the complete
+chosen source, and reauthenticates its recorded size and SHA-256 before
+publishing the window or advanced RNG. It uses O(context size) allocation but
+is O(source bytes) per sample. This is the correctness path; a future indexed
+or cached reader must prove exact equivalence before replacing it.
 
 The in-memory `top_dataset` adapter remains available for bounded inputs and is
-constructed transactionally from verified shards. Large consumers use the
-shard reader rather than concatenating the entire corpus.
+constructed transactionally from the accepted manifest. It caps the final
+contiguous corpus at 256 MiB. Larger consumers use the logical-shard plan and
+sampler rather than concatenating the entire corpus.
 
 ### Filtering and contamination
 
@@ -136,9 +143,11 @@ Names may be refined during implementation, but contracts may not be weakened.
   - versioned policy configuration, stable disposition/reason enum, policy
     result, bounded audit workspace, and deterministic comparison contract.
 - `ml_dataset_build_*`
-  - empty/init/is-valid/free lifecycle for build plans, shard metadata,
-    reconciliation, streamed materialization, load, and publication.
-- `top_dataset_load_manifest_build(...)`
+  - canonical accepted-record construction and exact reconciliation.
+- `ml_dataset_build_shard_plan(...)` / `ml_dataset_sample_shards(...)`
+  - deterministic logical-shard identity/order and bounded-memory sampling
+    with complete selected-source reauthentication.
+- `ml_dataset_materialize_top_dataset(...)`
   - bounded adapter from a verified build into the existing in-memory training
     representation; exact-empty failure state or prior-valid preservation is
     specified in the header.
@@ -175,7 +184,7 @@ existing checkpoint convention, but are explicitly not supported runtime APIs.
 | Manifest save | open/create, allocation, partial write, flush, sync, close, replace, cleanup | prior destination remains valid before replacement; no owned staging leak |
 | Manifest load | open, allocation, partial read, read error, close | caller records/count remain byte-identical |
 | Policy audit | workspace allocation, arithmetic boundary | result/reconciliation outputs unchanged |
-| Materialization | source open/read/close, hash mismatch, shard create/write/flush/sync/close/replace/cleanup, allocation | no partial published build; prior build remains valid |
+| Materialization and sampling | source open/read/close, hash mismatch, plan/sampling allocation | no partial dataset/plan/window publication; prior outputs and RNG remain valid |
 | Checkpoint integration | allocation, read/write/flush/sync/close/replace, incompatible identity | model, optimizer, RNG, progress, and prior checkpoint preserved as contracted |
 
 Fault hooks are reset between cases, deterministic by operation index, and
@@ -205,8 +214,8 @@ suite pass. Hosted evidence must reference the final commit, not the baseline.
 | TEZR/TEZM in-memory canonical codecs | COMPLETE | PASS | PASS | baseline green |
 | Transactional manifest file persistence | COMPLETE | PASS | Debug and Release 11/11 PASS | run 43634570979: 10/10 PASS |
 | Versioned filtering/contamination policy | COMPLETE | PASS | Debug and Release 12/12 PASS | run 43634570979: 10/10 PASS |
-| Deterministic streamed/sharded materialization | IN PROGRESS - bounded in-memory adapter complete; production shards open | PASS | Debug and Release 12/12 PASS | NOT RUN |
-| Exact reconciliation | IN PROGRESS - policy/source/split/reason totals complete; shard totals open | PASS | Debug and Release 12/12 PASS | run 43634570979: 10/10 PASS for completed scope |
+| Deterministic streamed/sharded materialization | COMPLETE - bounded adapter plus authenticated logical-source shard plan/sampler | PASS | fresh Debug and Release 12/12 PASS | NOT RUN |
+| Exact reconciliation | COMPLETE - policy/source/split/reason/shard totals | PASS | fresh Debug and Release 12/12 PASS | NOT RUN |
 | Training/checkpoint/CLI integration | NOT STARTED | NOT RUN | NOT RUN | NOT RUN |
 | Tokenizer comparison decision | NOT STARTED | NOT RUN | NOT RUN | NOT RUN |
 | TR11 aggregate gate | NOT STARTED | NOT RUN | NOT RUN | NOT RUN |
@@ -214,8 +223,8 @@ suite pass. Hosted evidence must reference the final commit, not the baseline.
 ## Exit checklist
 
 - [x] Manifest persistence is canonical, bounded, transactional, and fault-tested.
-- [ ] A build is reproducible from the same manifest and source bytes.
-- [ ] Source hashes, byte sizes, identities, authorization fields, and splits are
+- [x] A build is reproducible from the same manifest and source bytes.
+- [x] Source hashes, byte sizes, identities, authorization fields, and splits are
       reverified during materialization.
 - [x] Exact and defined near-duplicate contamination cannot cross into held-out
       evaluation undetected under the documented policy.

@@ -2194,8 +2194,8 @@ similarity and cannot prove that paraphrases or translated examples are clean.
 The reconciliation object accounts for every candidate source and byte exactly
 once, accepted records/bytes/tokens by split, and rejected records/bytes under
 one stable machine-readable reason. Byte-tokenizer token counts equal accepted
-bytes. Shard accounting remains a later materialization connection, so this
-policy-stage reconciliation alone does not complete TR11.
+bytes. The shard-plan connection additionally records exact shard count and
+bytes by split; those totals must equal accepted source and split totals.
 
 The first materialization connection is deliberately bounded. The accepted-set
 builder reauthenticates candidates, retains only accepted outcomes, source-sorts
@@ -2208,10 +2208,42 @@ byte count while copying and atomically replaces an empty or prior-valid
 
 That adapter is capped at 256 MiB because current MLP and transformer trainers
 own a contiguous in-memory `top_dataset`. It proves the manifest-to-existing-
-trainer connection for bounded experiments, but it is not the large-corpus
-production path and does not satisfy the outstanding deterministic shard
-contract. Source files are streamed one at a time; the accepted corpus itself
-is resident only in this explicitly bounded compatibility adapter.
+trainer connection for bounded experiments. Source files are streamed one at
+a time; the accepted corpus itself is resident only in this explicitly bounded
+compatibility adapter.
+
+Three shard representations were considered for the larger-corpus reference
+path:
+
+1. Copy accepted bytes into newly published fixed-size shard files. This can
+   improve sequential I/O but duplicates corpus storage, requires another
+   transactional multi-file publication protocol, and can split a source in
+   ways that make provenance less direct.
+2. Treat every accepted source as an immutable logical shard described by the
+   accepted TEZM. This reuses the already authenticated source identity and
+   atomic descriptor publication, keeps provenance exact, and requires no
+   corpus-sized copy.
+3. Concatenate all sources virtually and permit windows across source
+   boundaries. This is compact but creates artificial training sequences and
+   violates split/source isolation.
+
+Option 2 is selected for the C11 correctness reference. A nonzero seed and the
+complete canonical TEZR record produce a versioned SHA-256 order key; records
+are sorted independently within train, validation, and test. The assigned
+split-local ordinal is then included in a separate shard identity. The plan
+therefore neither repeats one order nor silently shares state across splits.
+
+Sampling is uniform over the total count of valid next-token windows in the
+requested split, not uniform over shards (which would overweight short
+sources). A window never crosses a source boundary. The sampler stages RNG and
+output, streams and hashes the entire selected source, verifies exact byte
+count and SHA-256, and commits only after close succeeds. Its allocation is
+bounded by context size, while its O(source bytes) work per sample is an
+intentional correctness/performance trade-off. Indexed offsets, authenticated
+block caches, prefetch, and concurrent readers remain performance debt and
+must demonstrate bit-for-bit sampling equivalence plus safe cache invalidation
+before adoption. Training/checkpoint/CLI connection remains a separate TR11
+step.
 
 ## Milestone gates
 

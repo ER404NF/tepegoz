@@ -447,13 +447,241 @@ cleanup:
     return result;
 }
 
+static int pipeline_test_window_in_source(const uint8_t* source,
+                                          size_t source_size,
+                                          const uint8_t* context,
+                                          size_t context_size,
+                                          uint8_t target) {
+    size_t i;
+    if (source == NULL || context == NULL || source_size <= context_size) {
+        return 0;
+    }
+    for (i = 0u; i + context_size < source_size; ++i) {
+        if (memcmp(source + i, context, context_size) == 0 &&
+            source[i + context_size] == target) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static ml_status pipeline_test_shard_plan_and_sampling(void) {
+    ml_dataset_manifest_record records[PIPELINE_TEST_RECORDS];
+    ml_dataset_manifest_record accepted[PIPELINE_TEST_RECORDS];
+    ml_dataset_shard shards[PIPELINE_TEST_RECORDS];
+    ml_dataset_shard repeated[PIPELINE_TEST_RECORDS];
+    ml_dataset_shard different[PIPELINE_TEST_RECORDS];
+    ml_dataset_shard before[PIPELINE_TEST_RECORDS];
+    ml_dataset_manifest_record swapped_record;
+    ml_dataset_reconciliation reconciliation;
+    ml_dataset_reconciliation repeated_reconciliation;
+    ml_dataset_reconciliation reconciliation_before;
+    ml_rng rng_a;
+    ml_rng rng_b;
+    ml_rng rng_before;
+    uint8_t context_a[4];
+    uint8_t context_b[4];
+    uint8_t context_before[4];
+    uint8_t target_a = 0u;
+    uint8_t target_b = 0u;
+    size_t accepted_count = 0u;
+    size_t shard_count = 0u;
+    size_t repeated_count = 0u;
+    size_t different_count = 0u;
+    size_t occurrence;
+    size_t i;
+    if (pipeline_test_prepare_records(records) != ML_STATUS_OK ||
+        ml_dataset_build_accepted_manifest(
+            records, PIPELINE_TEST_RECORDS, accepted,
+            PIPELINE_TEST_RECORDS, &accepted_count,
+            &reconciliation) != ML_STATUS_OK ||
+        ml_dataset_build_shard_plan(
+            accepted, accepted_count, 123u, shards,
+            PIPELINE_TEST_RECORDS, &shard_count,
+            &reconciliation) != ML_STATUS_OK ||
+        ml_dataset_build_shard_plan(
+            accepted, accepted_count, 123u, repeated,
+            PIPELINE_TEST_RECORDS, &repeated_count,
+            &repeated_reconciliation) != ML_STATUS_OK ||
+        ml_dataset_build_shard_plan(
+            accepted, accepted_count, 124u, different,
+            PIPELINE_TEST_RECORDS, &different_count,
+            &repeated_reconciliation) != ML_STATUS_OK ||
+        shard_count != accepted_count || repeated_count != shard_count ||
+        different_count != shard_count ||
+        memcmp(shards, repeated, shard_count * sizeof(*shards)) != 0 ||
+        memcmp(shards, different, shard_count * sizeof(*shards)) == 0 ||
+        reconciliation.shard_count != shard_count ||
+        reconciliation.split_shards[0] != 2u ||
+        reconciliation.split_shards[1] != 1u ||
+        reconciliation.split_shards[2] != 1u ||
+        reconciliation.split_shard_bytes[0] !=
+            reconciliation.split_bytes[0] ||
+        reconciliation.split_shard_bytes[1] !=
+            reconciliation.split_bytes[1] ||
+        reconciliation.split_shard_bytes[2] !=
+            reconciliation.split_bytes[2]) {
+        return ML_STATUS_ERROR;
+    }
+
+    if (!ml_rng_seed(&rng_a, 77u)) return ML_STATUS_ERROR;
+    rng_b = rng_a;
+    if (ml_dataset_sample_shards(
+            accepted, accepted_count, shards, shard_count,
+            TOP_DATASET_PARTITION_TRAIN, &rng_a, sizeof(context_a),
+            context_a, sizeof(context_a), &target_a) != ML_STATUS_OK ||
+        ml_dataset_sample_shards(
+            accepted, accepted_count, shards, shard_count,
+            TOP_DATASET_PARTITION_TRAIN, &rng_b, sizeof(context_b),
+            context_b, sizeof(context_b), &target_b) != ML_STATUS_OK ||
+        memcmp(context_a, context_b, sizeof(context_a)) != 0 ||
+        target_a != target_b || memcmp(&rng_a, &rng_b, sizeof(rng_a)) != 0 ||
+        (!pipeline_test_window_in_source(
+             k_train, sizeof(k_train) - 1u, context_a, sizeof(context_a),
+             target_a) &&
+         !pipeline_test_window_in_source(
+             k_near_keep, sizeof(k_near_keep) - 1u, context_a,
+             sizeof(context_a), target_a))) {
+        return ML_STATUS_ERROR;
+    }
+    for (i = 0u; i < 32u; ++i) {
+        if (ml_dataset_sample_shards(
+                accepted, accepted_count, shards, shard_count,
+                TOP_DATASET_PARTITION_TRAIN, &rng_a, sizeof(context_a),
+                context_a, sizeof(context_a), &target_a) != ML_STATUS_OK ||
+            (!pipeline_test_window_in_source(
+                 k_train, sizeof(k_train) - 1u, context_a,
+                 sizeof(context_a), target_a) &&
+             !pipeline_test_window_in_source(
+                 k_near_keep, sizeof(k_near_keep) - 1u, context_a,
+                 sizeof(context_a), target_a))) {
+            return ML_STATUS_ERROR;
+        }
+    }
+
+    memset(shards, 0xa5, sizeof(shards));
+    memcpy(before, shards, sizeof(before));
+    shard_count = 777u;
+    memset(&reconciliation, 0x5a, sizeof(reconciliation));
+    reconciliation_before = reconciliation;
+    if (ml_dataset_build_shard_plan(
+            accepted, accepted_count, 0u, shards,
+            PIPELINE_TEST_RECORDS, &shard_count,
+            &reconciliation) != ML_STATUS_INVALID_ARGUMENT ||
+        ml_dataset_build_shard_plan(
+            accepted, accepted_count, 123u, shards,
+            accepted_count - 1u, &shard_count,
+            &reconciliation) != ML_STATUS_INVALID_ARGUMENT ||
+        shard_count != 777u || memcmp(shards, before, sizeof(shards)) != 0 ||
+        memcmp(&reconciliation, &reconciliation_before,
+               sizeof(reconciliation)) != 0) {
+        return ML_STATUS_ERROR;
+    }
+    swapped_record = accepted[0];
+    accepted[0] = accepted[1];
+    accepted[1] = swapped_record;
+    if (ml_dataset_build_shard_plan(
+            accepted, accepted_count, 123u, shards,
+            PIPELINE_TEST_RECORDS, &shard_count,
+            &reconciliation) != ML_STATUS_INVALID_STATE) {
+        swapped_record = accepted[0];
+        accepted[0] = accepted[1];
+        accepted[1] = swapped_record;
+        return ML_STATUS_ERROR;
+    }
+    swapped_record = accepted[0];
+    accepted[0] = accepted[1];
+    accepted[1] = swapped_record;
+    if (shard_count != 777u || memcmp(shards, before, sizeof(shards)) != 0 ||
+        memcmp(&reconciliation, &reconciliation_before,
+               sizeof(reconciliation)) != 0) {
+        return ML_STATUS_ERROR;
+    }
+    for (occurrence = 1u; occurrence <= 4u; ++occurrence) {
+        ml_dataset_pipeline_test_fail_allocation(occurrence);
+        if (ml_dataset_build_shard_plan(
+                accepted, accepted_count, 123u, shards,
+                PIPELINE_TEST_RECORDS, &shard_count,
+                &reconciliation) != ML_STATUS_ERROR) {
+            ml_dataset_pipeline_test_reset_faults();
+            return ML_STATUS_ERROR;
+        }
+        ml_dataset_pipeline_test_reset_faults();
+        if (shard_count != 777u ||
+            memcmp(shards, before, sizeof(shards)) != 0 ||
+            memcmp(&reconciliation, &reconciliation_before,
+                   sizeof(reconciliation)) != 0) {
+            return ML_STATUS_ERROR;
+        }
+    }
+
+    memcpy(shards, repeated, repeated_count * sizeof(*shards));
+    shard_count = repeated_count;
+    memset(context_a, 0xa5, sizeof(context_a));
+    memcpy(context_before, context_a, sizeof(context_before));
+    target_a = 0x5au;
+    if (!ml_rng_seed(&rng_a, 99u)) return ML_STATUS_ERROR;
+    rng_before = rng_a;
+    if (ml_dataset_sample_shards(
+            accepted, accepted_count, shards, shard_count,
+            TOP_DATASET_PARTITION_VALIDATION, &rng_a,
+            sizeof(context_a), context_a, sizeof(context_a) - 1u,
+            &target_a) != ML_STATUS_INVALID_ARGUMENT ||
+        memcmp(context_a, context_before, sizeof(context_a)) != 0 ||
+        target_a != 0x5au || memcmp(&rng_a, &rng_before, sizeof(rng_a)) != 0) {
+        return ML_STATUS_ERROR;
+    }
+    for (occurrence = 1u; occurrence <= 2u; ++occurrence) {
+        ml_dataset_pipeline_test_fail_allocation(occurrence);
+        if (ml_dataset_sample_shards(
+                accepted, accepted_count, shards, shard_count,
+                TOP_DATASET_PARTITION_VALIDATION, &rng_a,
+                sizeof(context_a), context_a, sizeof(context_a),
+                &target_a) != ML_STATUS_ERROR) {
+            ml_dataset_pipeline_test_reset_faults();
+            return ML_STATUS_ERROR;
+        }
+        ml_dataset_pipeline_test_reset_faults();
+        if (memcmp(context_a, context_before, sizeof(context_a)) != 0 ||
+            target_a != 0x5au || memcmp(&rng_a, &rng_before, sizeof(rng_a)) != 0) {
+            return ML_STATUS_ERROR;
+        }
+    }
+    shards[0].identity[0] ^= 1u;
+    if (ml_dataset_sample_shards(
+            accepted, accepted_count, shards, shard_count,
+            TOP_DATASET_PARTITION_VALIDATION, &rng_a, sizeof(context_a),
+            context_a, sizeof(context_a), &target_a) !=
+            ML_STATUS_INVALID_STATE ||
+        memcmp(context_a, context_before, sizeof(context_a)) != 0 ||
+        target_a != 0x5au || memcmp(&rng_a, &rng_before, sizeof(rng_a)) != 0) {
+        return ML_STATUS_ERROR;
+    }
+    shards[0].identity[0] ^= 1u;
+    if (pipeline_test_write(k_pipeline_paths[1], k_test,
+                            sizeof(k_test) - 1u) != ML_STATUS_OK ||
+        ml_dataset_sample_shards(
+            accepted, accepted_count, shards, shard_count,
+            TOP_DATASET_PARTITION_VALIDATION, &rng_a, sizeof(context_a),
+            context_a, sizeof(context_a), &target_a) !=
+            ML_STATUS_INVALID_STATE ||
+        memcmp(context_a, context_before, sizeof(context_a)) != 0 ||
+        target_a != 0x5au || memcmp(&rng_a, &rng_before, sizeof(rng_a)) != 0 ||
+        pipeline_test_write(k_pipeline_paths[1], k_validation,
+                            sizeof(k_validation) - 1u) != ML_STATUS_OK) {
+        return ML_STATUS_ERROR;
+    }
+    return ML_STATUS_OK;
+}
+
 ml_status ml_run_dataset_pipeline_tests(void) {
     ml_status status = ML_STATUS_ERROR;
     pipeline_test_cleanup();
     if (pipeline_test_policy_and_reconciliation() == ML_STATUS_OK &&
         pipeline_test_failure_preservation() == ML_STATUS_OK &&
         pipeline_test_accepted_manifest_build() == ML_STATUS_OK &&
-        pipeline_test_materialize_top_dataset() == ML_STATUS_OK) {
+        pipeline_test_materialize_top_dataset() == ML_STATUS_OK &&
+        pipeline_test_shard_plan_and_sampling() == ML_STATUS_OK) {
         status = ML_STATUS_OK;
     }
     ml_dataset_pipeline_test_reset_faults();

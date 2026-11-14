@@ -42,6 +42,11 @@ typedef struct {
     int personal_data_found;
 } pipeline_text_state;
 
+typedef struct {
+    ml_dataset_shard shard;
+    const char* source;
+} pipeline_shard_stage;
+
 static size_t g_pipeline_allocation_failure = 0u;
 static size_t g_pipeline_allocation_count = 0u;
 
@@ -879,4 +884,401 @@ ml_status ml_dataset_materialize_top_dataset(
     *output = staged;
     free(prior_tokens);
     return ML_STATUS_OK;
+}
+
+static void pipeline_put_u32_le(uint8_t output[4], uint32_t value) {
+    output[0] = (uint8_t)value;
+    output[1] = (uint8_t)(value >> 8u);
+    output[2] = (uint8_t)(value >> 16u);
+    output[3] = (uint8_t)(value >> 24u);
+}
+
+static void pipeline_put_u64_le(uint8_t output[8], uint64_t value) {
+    size_t i;
+    for (i = 0u; i < 8u; ++i) output[i] = (uint8_t)(value >> (i * 8u));
+}
+
+static int pipeline_shard_digest(const char tag[4],
+                                 uint64_t seed,
+                                 uint32_t split,
+                                 uint32_t ordinal,
+                                 const ml_dataset_manifest_record* record,
+                                 uint8_t output[ML_SHA256_DIGEST_SIZE]) {
+    ml_sha256_context sha;
+    uint8_t metadata[24];
+    uint8_t encoded[ML_DATASET_MANIFEST_RECORD_SERIALIZED_SIZE];
+    size_t encoded_size = 0u;
+    memcpy(metadata, tag, 4u);
+    pipeline_put_u32_le(metadata + 4u, ML_DATASET_SHARD_PLAN_VERSION);
+    pipeline_put_u64_le(metadata + 8u, seed);
+    pipeline_put_u32_le(metadata + 16u, split);
+    pipeline_put_u32_le(metadata + 20u, ordinal);
+    if (ml_dataset_manifest_record_serialize(record, encoded, sizeof(encoded),
+                                             &encoded_size) != ML_STATUS_OK ||
+        encoded_size != sizeof(encoded) || ml_sha256_init(&sha) != ML_STATUS_OK ||
+        ml_sha256_update(&sha, metadata, sizeof(metadata)) != ML_STATUS_OK ||
+        ml_sha256_update(&sha, encoded, sizeof(encoded)) != ML_STATUS_OK ||
+        ml_sha256_final(&sha, output) != ML_STATUS_OK) {
+        return 0;
+    }
+    return 1;
+}
+
+static int pipeline_compare_shard_stage(const void* left, const void* right) {
+    const pipeline_shard_stage* a = (const pipeline_shard_stage*)left;
+    const pipeline_shard_stage* b = (const pipeline_shard_stage*)right;
+    int comparison;
+    if (a->shard.split != b->shard.split) {
+        return a->shard.split < b->shard.split ? -1 : 1;
+    }
+    comparison = memcmp(a->shard.order_key, b->shard.order_key,
+                        ML_SHA256_DIGEST_SIZE);
+    return comparison != 0 ? comparison : strcmp(a->source, b->source);
+}
+
+ml_status ml_dataset_build_shard_plan(
+    const ml_dataset_manifest_record* accepted_records,
+    size_t record_count,
+    uint64_t seed,
+    ml_dataset_shard* shards,
+    size_t shard_capacity,
+    size_t* shard_count,
+    ml_dataset_reconciliation* reconciliation) {
+    ml_dataset_policy_outcome* outcomes = NULL;
+    pipeline_shard_stage* staged = NULL;
+    ml_dataset_reconciliation staged_reconciliation;
+    size_t records_bytes;
+    size_t shards_bytes;
+    uint32_t ordinals[3] = {0u, 0u, 0u};
+    size_t i;
+    ml_status status;
+    if (accepted_records == NULL || shards == NULL || shard_count == NULL ||
+        reconciliation == NULL || seed == 0u || record_count == 0u ||
+        shard_capacity < record_count ||
+        record_count > SIZE_MAX / sizeof(*accepted_records) ||
+        shard_capacity > SIZE_MAX / sizeof(*shards) ||
+        record_count > SIZE_MAX / sizeof(*outcomes) ||
+        record_count > SIZE_MAX / sizeof(*staged)) {
+        return ML_STATUS_INVALID_ARGUMENT;
+    }
+    records_bytes = record_count * sizeof(*accepted_records);
+    shards_bytes = shard_capacity * sizeof(*shards);
+    if (pipeline_ranges_overlap(accepted_records, records_bytes, shards,
+                                shards_bytes) ||
+        pipeline_ranges_overlap(accepted_records, records_bytes, shard_count,
+                                sizeof(*shard_count)) ||
+        pipeline_ranges_overlap(accepted_records, records_bytes,
+                                reconciliation, sizeof(*reconciliation)) ||
+        pipeline_ranges_overlap(shards, shards_bytes, shard_count,
+                                sizeof(*shard_count)) ||
+        pipeline_ranges_overlap(shards, shards_bytes, reconciliation,
+                                sizeof(*reconciliation)) ||
+        pipeline_ranges_overlap(shard_count, sizeof(*shard_count),
+                                reconciliation, sizeof(*reconciliation))) {
+        return ML_STATUS_INVALID_ARGUMENT;
+    }
+    for (i = 1u; i < record_count; ++i) {
+        if (strcmp(accepted_records[i - 1u].source,
+                   accepted_records[i].source) >= 0) {
+            return ML_STATUS_INVALID_STATE;
+        }
+    }
+    outcomes = (ml_dataset_policy_outcome*)pipeline_malloc(
+        record_count * sizeof(*outcomes));
+    if (outcomes == NULL) return ML_STATUS_ERROR;
+    status = ml_dataset_policy_evaluate(accepted_records, record_count,
+                                        outcomes, record_count,
+                                        &staged_reconciliation);
+    if (status == ML_STATUS_OK &&
+        staged_reconciliation.accepted_sources != (uint64_t)record_count) {
+        status = ML_STATUS_INVALID_STATE;
+    }
+    free(outcomes);
+    if (status != ML_STATUS_OK) return status;
+    staged = (pipeline_shard_stage*)pipeline_malloc(
+        record_count * sizeof(*staged));
+    if (staged == NULL) return ML_STATUS_ERROR;
+    memset(staged, 0, record_count * sizeof(*staged));
+    for (i = 0u; i < record_count; ++i) {
+        staged[i].shard.record_index = i;
+        staged[i].shard.split = accepted_records[i].split;
+        staged[i].shard.seed = seed;
+        staged[i].shard.byte_size = accepted_records[i].byte_size;
+        staged[i].source = accepted_records[i].source;
+        if (!pipeline_shard_digest("TEZO", seed, accepted_records[i].split,
+                                   0u, &accepted_records[i],
+                                   staged[i].shard.order_key)) {
+            free(staged);
+            return ML_STATUS_INVALID_STATE;
+        }
+    }
+    qsort(staged, record_count, sizeof(*staged), pipeline_compare_shard_stage);
+    for (i = 0u; i < record_count; ++i) {
+        const size_t split_index = (size_t)staged[i].shard.split - 1u;
+        const ml_dataset_manifest_record* record =
+            &accepted_records[staged[i].shard.record_index];
+        if (split_index >= 3u || ordinals[split_index] == UINT32_MAX) {
+            free(staged);
+            return ML_STATUS_INVALID_STATE;
+        }
+        staged[i].shard.ordinal = ordinals[split_index]++;
+        if (!pipeline_shard_digest(
+                "TEZS", seed, staged[i].shard.split,
+                staged[i].shard.ordinal, record,
+                staged[i].shard.identity)) {
+            free(staged);
+            return ML_STATUS_INVALID_STATE;
+        }
+        if (!pipeline_checked_add(&staged_reconciliation.shard_count, 1u) ||
+            !pipeline_checked_add(
+                &staged_reconciliation.split_shards[split_index], 1u) ||
+            !pipeline_checked_add(
+                &staged_reconciliation.split_shard_bytes[split_index],
+                record->byte_size)) {
+            free(staged);
+            return ML_STATUS_INVALID_STATE;
+        }
+    }
+    for (i = 0u; i < record_count; ++i) shards[i] = staged[i].shard;
+    *shard_count = record_count;
+    *reconciliation = staged_reconciliation;
+    free(staged);
+    return ML_STATUS_OK;
+}
+
+static ml_status pipeline_uniform_u64(ml_rng* rng,
+                                      uint64_t bound,
+                                      uint64_t* output) {
+    if (rng == NULL || output == NULL || bound == 0u) {
+        return ML_STATUS_INVALID_ARGUMENT;
+    }
+    if (bound <= (uint64_t)UINT32_MAX) {
+        const uint32_t bound32 = (uint32_t)bound;
+        const uint32_t threshold = (uint32_t)(0u - bound32) % bound32;
+        uint32_t raw;
+        do {
+            if (!ml_rng_next_u32(rng, &raw)) return ML_STATUS_INVALID_STATE;
+        } while (raw < threshold);
+        *output = (uint64_t)(raw % bound32);
+        return ML_STATUS_OK;
+    }
+    {
+        const uint64_t threshold = (uint64_t)(0u - bound) % bound;
+        uint64_t raw;
+        do {
+            uint32_t high;
+            uint32_t low;
+            if (!ml_rng_next_u32(rng, &high) ||
+                !ml_rng_next_u32(rng, &low)) {
+                return ML_STATUS_INVALID_STATE;
+            }
+            raw = ((uint64_t)high << 32u) | (uint64_t)low;
+        } while (raw < threshold);
+        *output = raw % bound;
+        return ML_STATUS_OK;
+    }
+}
+
+static ml_status pipeline_read_authenticated_window(
+    const ml_dataset_manifest_record* record,
+    uint64_t start,
+    uint8_t* window,
+    size_t window_size) {
+    FILE* file;
+    ml_sha256_context sha;
+    uint8_t buffer[PIPELINE_BUFFER_SIZE];
+    uint8_t digest[ML_SHA256_DIGEST_SIZE];
+    uint64_t total = 0u;
+    size_t captured = 0u;
+    ml_status status = ML_STATUS_OK;
+    int close_failed;
+    size_t got;
+    if (record == NULL || window == NULL || window_size == 0u ||
+        (uint64_t)window_size > record->byte_size ||
+        start > record->byte_size - (uint64_t)window_size ||
+        ml_sha256_init(&sha) != ML_STATUS_OK) {
+        return ML_STATUS_INVALID_ARGUMENT;
+    }
+    file = fopen(record->source, "rb");
+    if (file == NULL) return ML_STATUS_IO_ERROR;
+    while ((got = fread(buffer, 1u, sizeof(buffer), file)) > 0u) {
+        const uint64_t chunk_begin = total;
+        const uint64_t wanted_end = start + (uint64_t)window_size;
+        uint64_t chunk_end;
+        if (total > UINT64_MAX - (uint64_t)got) {
+            status = ML_STATUS_ERROR;
+            break;
+        }
+        chunk_end = total + (uint64_t)got;
+        if (ml_sha256_update(&sha, buffer, got) != ML_STATUS_OK) {
+            status = ML_STATUS_ERROR;
+            break;
+        }
+        if (chunk_end > start && chunk_begin < wanted_end) {
+            const uint64_t overlap_begin = chunk_begin > start
+                                               ? chunk_begin
+                                               : start;
+            const uint64_t overlap_end = chunk_end < wanted_end
+                                             ? chunk_end
+                                             : wanted_end;
+            const size_t amount = (size_t)(overlap_end - overlap_begin);
+            memcpy(window + captured,
+                   buffer + (size_t)(overlap_begin - chunk_begin), amount);
+            captured += amount;
+        }
+        total = chunk_end;
+    }
+    if (ferror(file)) status = ML_STATUS_IO_ERROR;
+    close_failed = fclose(file) != 0;
+    if (close_failed) status = ML_STATUS_IO_ERROR;
+    if (status == ML_STATUS_OK &&
+        (total != record->byte_size || captured != window_size ||
+         ml_sha256_final(&sha, digest) != ML_STATUS_OK ||
+         memcmp(digest, record->sha256, sizeof(digest)) != 0)) {
+        status = ML_STATUS_INVALID_STATE;
+    }
+    return status;
+}
+
+ml_status ml_dataset_sample_shards(
+    const ml_dataset_manifest_record* accepted_records,
+    size_t record_count,
+    const ml_dataset_shard* shards,
+    size_t shard_count,
+    top_dataset_partition partition,
+    ml_rng* rng,
+    size_t context_size,
+    uint8_t* context,
+    size_t context_capacity,
+    uint8_t* target) {
+    uint8_t* seen = NULL;
+    uint8_t* window = NULL;
+    ml_rng staged_rng;
+    uint64_t total_windows = 0u;
+    uint64_t selected_window;
+    uint64_t selected_start = 0u;
+    uint64_t plan_seed;
+    size_t selected_record = SIZE_MAX;
+    uint32_t expected_ordinals[3] = {0u, 0u, 0u};
+    size_t records_bytes;
+    size_t shards_bytes;
+    size_t i;
+    ml_status status;
+    if (accepted_records == NULL || shards == NULL || rng == NULL ||
+        context == NULL || target == NULL || record_count == 0u ||
+        shard_count != record_count || context_size == 0u ||
+        context_size == SIZE_MAX || context_capacity < context_size ||
+        (partition != TOP_DATASET_PARTITION_TRAIN &&
+         partition != TOP_DATASET_PARTITION_VALIDATION &&
+         partition != TOP_DATASET_PARTITION_TEST) ||
+        record_count > SIZE_MAX / sizeof(*accepted_records) ||
+        shard_count > SIZE_MAX / sizeof(*shards)) {
+        return ML_STATUS_INVALID_ARGUMENT;
+    }
+    records_bytes = record_count * sizeof(*accepted_records);
+    shards_bytes = shard_count * sizeof(*shards);
+    if (pipeline_ranges_overlap(accepted_records, records_bytes, shards,
+                                shards_bytes) ||
+        pipeline_ranges_overlap(context, context_capacity, target, 1u) ||
+        pipeline_ranges_overlap(context, context_capacity, rng, sizeof(*rng)) ||
+        pipeline_ranges_overlap(target, 1u, rng, sizeof(*rng)) ||
+        pipeline_ranges_overlap(context, context_capacity, accepted_records,
+                                records_bytes) ||
+        pipeline_ranges_overlap(context, context_capacity, shards,
+                                shards_bytes) ||
+        pipeline_ranges_overlap(target, 1u, accepted_records, records_bytes) ||
+        pipeline_ranges_overlap(target, 1u, shards, shards_bytes) ||
+        pipeline_ranges_overlap(rng, sizeof(*rng), accepted_records,
+                                records_bytes) ||
+        pipeline_ranges_overlap(rng, sizeof(*rng), shards, shards_bytes)) {
+        return ML_STATUS_INVALID_ARGUMENT;
+    }
+    seen = (uint8_t*)pipeline_malloc(record_count);
+    if (seen == NULL) return ML_STATUS_ERROR;
+    memset(seen, 0, record_count);
+    plan_seed = shards[0].seed;
+    for (i = 0u; i < shard_count; ++i) {
+        uint8_t order_key[ML_SHA256_DIGEST_SIZE];
+        uint8_t identity[ML_SHA256_DIGEST_SIZE];
+        const size_t record_index = shards[i].record_index;
+        size_t split_index;
+        if (record_index >= record_count || seen[record_index] != 0u ||
+            shards[i].split < (uint32_t)ML_DATASET_SPLIT_TRAIN ||
+            shards[i].split > (uint32_t)ML_DATASET_SPLIT_TEST ||
+            shards[i].seed == 0u || shards[i].seed != plan_seed ||
+            shards[i].byte_size != accepted_records[record_index].byte_size ||
+            shards[i].split != accepted_records[record_index].split) {
+            free(seen);
+            return ML_STATUS_INVALID_STATE;
+        }
+        split_index = (size_t)shards[i].split - 1u;
+        if (shards[i].ordinal != expected_ordinals[split_index]++ ||
+            !pipeline_shard_digest("TEZO", shards[i].seed, shards[i].split,
+                                   0u, &accepted_records[record_index],
+                                   order_key) ||
+            !pipeline_shard_digest("TEZS", shards[i].seed, shards[i].split,
+                                   shards[i].ordinal,
+                                   &accepted_records[record_index], identity) ||
+            memcmp(order_key, shards[i].order_key, sizeof(order_key)) != 0 ||
+            memcmp(identity, shards[i].identity, sizeof(identity)) != 0 ||
+            (i > 0u && shards[i - 1u].split > shards[i].split)) {
+            free(seen);
+            return ML_STATUS_INVALID_STATE;
+        }
+        if (i > 0u && shards[i - 1u].split == shards[i].split) {
+            const int key_order = memcmp(shards[i - 1u].order_key,
+                                         shards[i].order_key,
+                                         ML_SHA256_DIGEST_SIZE);
+            if (key_order > 0 ||
+                (key_order == 0 &&
+                 strcmp(accepted_records[shards[i - 1u].record_index].source,
+                        accepted_records[record_index].source) >= 0)) {
+                free(seen);
+                return ML_STATUS_INVALID_STATE;
+            }
+        }
+        seen[record_index] = 1u;
+        if (shards[i].split == (uint32_t)partition + 1u &&
+            shards[i].byte_size > (uint64_t)context_size) {
+            const uint64_t windows =
+                shards[i].byte_size - (uint64_t)context_size;
+            if (total_windows > UINT64_MAX - windows) {
+                free(seen);
+                return ML_STATUS_INVALID_STATE;
+            }
+            total_windows += windows;
+        }
+    }
+    free(seen);
+    if (total_windows == 0u) return ML_STATUS_INVALID_ARGUMENT;
+    staged_rng = *rng;
+    status = pipeline_uniform_u64(&staged_rng, total_windows,
+                                  &selected_window);
+    if (status != ML_STATUS_OK) return status;
+    for (i = 0u; i < shard_count; ++i) {
+        if (shards[i].split == (uint32_t)partition + 1u &&
+            shards[i].byte_size > (uint64_t)context_size) {
+            const uint64_t windows =
+                shards[i].byte_size - (uint64_t)context_size;
+            if (selected_window < windows) {
+                selected_record = shards[i].record_index;
+                selected_start = selected_window;
+                break;
+            }
+            selected_window -= windows;
+        }
+    }
+    if (selected_record == SIZE_MAX) return ML_STATUS_INVALID_STATE;
+    window = (uint8_t*)pipeline_malloc(context_size + 1u);
+    if (window == NULL) return ML_STATUS_ERROR;
+    status = pipeline_read_authenticated_window(
+        &accepted_records[selected_record], selected_start, window,
+        context_size + 1u);
+    if (status == ML_STATUS_OK) {
+        memcpy(context, window, context_size);
+        *target = window[context_size];
+        *rng = staged_rng;
+    }
+    free(window);
+    return status;
 }
