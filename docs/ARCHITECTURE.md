@@ -2090,6 +2090,22 @@ fixed memory, records an exact `uint64_t` byte count, rejects overlapping path/
 output storage, and commits digest and size only after successful EOF and close.
 Manifest serialization remains subsequent work.
 
+`ml_dataset_manifest_record` is the allocation-free canonical row for one
+accepted source. It binds the exact source identifier and authorization/license
+evidence to SHA-256, byte count, tokenizer descriptor, filtering version, and
+one of train/validation/test. Constructors are transactional and support either
+already-loaded bytes or a binary file. Fixed strings must be non-empty, NUL-
+terminated within their limits, and zero-filled after the terminator so struct
+state is deterministic.
+
+The manifest audit defines exact duplicate identity as equal byte count and
+SHA-256. It reports both all duplicate pairs and the subset crossing split
+boundaries. Acceptance additionally requires unique source identifiers, one
+tokenizer and filtering version across the build, no exact duplicates, and at
+least one byte in each of train, validation, and test. This is an in-memory
+policy gate only; canonical serialization, near-duplicate detection, content
+filtering, and streaming/sharding remain open.
+
 ## Milestone gates
 
 `ml_milestone_gate.c` prints a PASS/FAIL report per milestone. Each gate

@@ -120,4 +120,8 @@ preparation do not yet select it; TR11 therefore remains in progress.
 The manifest foundation includes a strict streaming SHA-256 implementation for
 source identity, exact-duplicate detection, and contamination evidence. Binary
 file hashing publishes digest and byte count only after read and close succeed;
-no production corpus manifest is claimed yet.
+manifest records now bind that identity to a non-empty source identifier,
+authorization/license evidence, tokenizer, filter version, and explicit train,
+validation, or test assignment. Canonical in-memory audits reject duplicate
+sources, exact duplicates, cross-split contamination, mixed build identities,
+or empty partitions. No production corpus manifest is claimed yet.

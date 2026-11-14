@@ -21,6 +21,7 @@ add_library(tepegoz_engine STATIC
         engine/src/ml_cli.c
         engine/src/ml_tokenizer.c
         engine/src/ml_sha256.c
+        engine/src/ml_dataset_manifest.c
         engine/src/top_dataset.c
         engine/src/top_tensor.c
         engine/src/top_vector.c
@@ -105,6 +106,13 @@ add_executable(sha256_tests
 target_link_libraries(sha256_tests PRIVATE tepegoz_engine)
 add_test(NAME sha256_tests COMMAND sha256_tests)
 set_tests_properties(sha256_tests PROPERTIES LABELS "dataset;hash;tr11")
+add_executable(dataset_manifest_tests
+        engine/tests/dataset_manifest_tests.c
+        engine/src/ml_dataset_manifest_test.c
+)
+target_link_libraries(dataset_manifest_tests PRIVATE tepegoz_engine)
+add_test(NAME dataset_manifest_tests COMMAND dataset_manifest_tests)
+set_tests_properties(dataset_manifest_tests PROPERTIES LABELS "dataset;manifest;tr11")
 
 add_executable(engine_runner
         tools/runner/main.c
@@ -127,6 +135,7 @@ if (MSVC)
     target_compile_options(review_regressions PRIVATE /W4 /WX)
     target_compile_options(tokenizer_tests PRIVATE /W4 /WX)
     target_compile_options(sha256_tests PRIVATE /W4 /WX)
+    target_compile_options(dataset_manifest_tests PRIVATE /W4 /WX)
     target_compile_options(transformer_runtime_runner PRIVATE /W4 /WX)
 else()
     target_compile_options(tepegoz_engine PRIVATE -Wall -Wextra -Wpedantic -Werror)
@@ -136,5 +145,6 @@ else()
     target_compile_options(review_regressions PRIVATE -Wall -Wextra -Wpedantic -Werror)
     target_compile_options(tokenizer_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
     target_compile_options(sha256_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    target_compile_options(dataset_manifest_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
     target_compile_options(transformer_runtime_runner PRIVATE -Wall -Wextra -Wpedantic -Werror)
 endif()

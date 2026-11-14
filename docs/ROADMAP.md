@@ -1928,13 +1928,23 @@ allocation-free streaming SHA-256 implementation, not a checkpoint CRC reused
 outside its threat model. Standard known-answer vectors (including one million
 `a` bytes), arbitrary chunking equivalence, non-mutating finalization, alias and
 length-overflow rejection, and output/context failure preservation are covered.
-File hashing, manifest serialization, split assignment, and policy enforcement
-remain open.
+At this fifth-step boundary, file hashing, manifest serialization, split
+assignment, and policy enforcement remained open.
 
 Sixth verified bounded step: binary file hashing streams in fixed memory and
 publishes its SHA-256 plus exact byte count only after open, complete read, EOF,
 digest finalization, and close succeed. Missing/invalid inputs preserve both
-outputs. Manifest record construction and policy enforcement remain open.
+outputs. At this sixth-step boundary, manifest record construction and policy
+enforcement remained open.
+
+Seventh verified bounded step: canonical manifest records now bind source,
+authorization/license evidence, SHA-256, exact byte count, tokenizer identity,
+filter version, and train/validation/test assignment. The audit rejects empty-
+byte partitions, duplicate source identifiers, exact duplicates (including
+cross-split contamination), and mixed tokenizer/filter identities. Constructors
+and structural-audit failures preserve outputs. Serialization, near-duplicate
+detection, content-policy filters, token reconciliation, and streaming remain
+open.
 
 Decision gate:
 
