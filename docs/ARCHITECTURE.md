@@ -2048,8 +2048,8 @@ seven descriptor fields), and a little-endian CRC32C over the preceding 36
 bytes. Decoding requires exact length, validates the checksum and canonical
 descriptor, and preserves the prior destination on every failure. This format
 defines tokenizer identity; datasets, both training-checkpoint families, and
-canonical in-memory manifest records carry it, so identity is explicit even
-though TR11 remains in progress.
+canonical manifest records carry it, so identity remains explicit across every
+supported dataset and checkpoint path.
 
 `top_dataset` now owns one value-only tokenizer descriptor alongside its token
 buffer and split sizes. A successful raw-byte load installs the canonical byte

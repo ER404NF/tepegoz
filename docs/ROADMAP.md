@@ -1,6 +1,6 @@
 # TEPEGOZ Development Roadmap
 
-Status date: 2026-11-13
+Status date: 2026-11-15
 
 Review repairs verified on Windows: MLP checkpoint v2 now carries full training
 state, integrity checks and bounded loading; terminal rendering and dataset
@@ -249,7 +249,7 @@ be silently changed or folded into the first model implementation.
 | TR3-H | Autoregressive inference | TR3-G | PASS |
 | TR3-I | Final end-to-end acceptance | TR3-A-TR3-H | PASS |
 | TR10 | Multi-layer and multi-head capability | TR3 | PASS |
-| TR11 | Tokenizer and production data pipeline | TR10 | IN PROGRESS |
+| TR11 | Tokenizer and production data pipeline | TR10 | READY FOR REVIEW (Approval and Release unset) |
 | SCALE-0 | Accelerator/distributed scope decision | TR11 verified plus explicit owner scope inputs | DEFERRED |
 | SC1 | Accelerator backend | SCALE-0 approved | DEFERRED |
 | SC2 | Distributed training and recovery | SC1 | DEFERRED |
@@ -1890,18 +1890,17 @@ Exit criteria:
 Objective: replace ad hoc raw-file training with a reproducible, measurable data
 contract suitable for larger experiments.
 
-Current status: **IN PROGRESS**. TR10 was owner-approved on 2026-11-13, making
-TR11 dependency-eligible. The initial source audit confirmed that the existing
-pipeline began with only whole-file byte loading, a contiguous train/validation
-split, and checkpoint-local content fingerprints. It had no tokenizer identity,
-test split, manifest, bounded streaming ingestion, duplicate/contamination
-policy, or shared dataset identity contract; the verified steps below are
-closing those gaps without claiming a production corpus.
+Current status: **READY FOR REVIEW**. Implementation and verification are
+complete at commit `58b43b73ebe5adad3cad5ff412db9cd49c5a4a9b`; hosted run
+<https://github.com/ER404NF/tepegoz/actions/runs/43680505640> passed all ten
+supported jobs. Approval and Release remain unset. No production corpus,
+physical power-loss certification, accelerator, distributed, or scale claim is
+included. See `TR11_COMPLETION_EVIDENCE_2026-11-15.md`.
 
 | TR11 status dimension | State |
 | --- | --- |
-| Implementation | IN PROGRESS |
-| Verification | IN PROGRESS |
+| Implementation | COMPLETE |
+| Verification | COMPLETE |
 | Approval | UNSET |
 | Release | UNSET |
 
@@ -2257,5 +2256,6 @@ documented TR3 CPU/reference scope on 2026-10-22. TR10 is PASS: the owner
 approved it on 2026-11-13 based on commit
 `c1b0d8b5483d346c0e2b92881e659959a7310bcd` and hosted run
 <https://github.com/ER404NF/tepegoz/actions/runs/43278232056>. TR10 Release
-remains unset. TR11 is now the next dependency-eligible milestone; SCALE-0 and
-SC1-SC4 retain their separate gates and authorization requirements.
+remains unset. TR11 Implementation and Verification are COMPLETE and its status
+is READY FOR REVIEW; Approval and Release remain UNSET. SCALE-0 and SC1-SC4
+retain separate gates and authorization requirements and were not started.

@@ -17,7 +17,8 @@ verified user-facing behavior.
   jobs passed at the starting commit.
 - TR0-TR3: complete; TR3 owner-approved for its documented CPU/reference scope.
 - TR10: complete and owner-approved; Release remains unset.
-- TR11: in progress; Approval and Release remain unset.
+- TR11: Implementation and Verification complete; READY FOR REVIEW; Approval
+  and Release remain unset.
 - SCALE-0 and SC1-SC4: not authorized by this plan.
 
 The starting implementation includes the canonical byte tokenizer and its TEZK
@@ -209,16 +210,16 @@ suite pass. Hosted evidence must reference the final commit, not the baseline.
 
 | Component | Implementation | Focused tests | Full regression | Hosted |
 | --- | --- | --- | --- | --- |
-| TEZK/tokenizer identity foundation | COMPLETE | PASS | PASS | baseline green |
-| SHA-256 and streamed file identity | COMPLETE | PASS | PASS | baseline green |
-| TEZR/TEZM in-memory canonical codecs | COMPLETE | PASS | PASS | baseline green |
-| Transactional manifest file persistence | COMPLETE | PASS | Debug and Release 11/11 PASS | run 43634570979: 10/10 PASS |
-| Versioned filtering/contamination policy | COMPLETE | PASS | Debug and Release 12/12 PASS | run 43634570979: 10/10 PASS |
-| Deterministic streamed/sharded materialization | COMPLETE - bounded adapter plus authenticated logical-source shard plan/sampler | PASS | fresh Debug and Release 12/12 PASS | NOT RUN |
-| Exact reconciliation | COMPLETE - policy/source/split/reason/shard totals | PASS | fresh Debug and Release 12/12 PASS | NOT RUN |
-| Training/checkpoint/CLI integration | COMPLETE - manifest load, MLP v3, transformer TEZT v5, explicit held-out test mode | PASS including real MLP/transformer runner workflow and negative cases | fresh Debug and Release 13/13 PASS | NOT RUN |
-| Tokenizer comparison decision | COMPLETE - KEEP-BYTE | PASS: fixed English, multilingual UTF-8, all-byte roundtrip/count/throughput evidence | fresh Debug and Release 14/14 PASS | NOT RUN |
-| TR11 aggregate gate | COMPLETE | PASS with derived component statuses and required final line | fresh Debug, Release, and UBSan trap-mode 15/15 PASS | NOT RUN |
+| TEZK/tokenizer identity foundation | COMPLETE | PASS | PASS | final run 43680505640 PASS |
+| SHA-256 and streamed file identity | COMPLETE | PASS | PASS | final run 43680505640 PASS |
+| TEZR/TEZM in-memory canonical codecs | COMPLETE | PASS | PASS | final run 43680505640 PASS |
+| Transactional manifest file persistence | COMPLETE | PASS | Debug and Release PASS | final run 43680505640 PASS |
+| Versioned filtering/contamination policy | COMPLETE | PASS | Debug and Release PASS | final run 43680505640 PASS |
+| Deterministic streamed/sharded materialization | COMPLETE - bounded adapter plus authenticated logical-source shard plan/sampler | PASS | fresh Debug and Release PASS | final run 43680505640 PASS |
+| Exact reconciliation | COMPLETE - policy/source/split/reason/shard totals | PASS | fresh Debug and Release PASS | final run 43680505640 PASS |
+| Training/checkpoint/CLI integration | COMPLETE - manifest load, MLP v3, transformer TEZT v5, explicit held-out test mode | PASS including real MLP/transformer runner workflow and negative cases | fresh Debug and Release PASS | final run 43680505640 PASS |
+| Tokenizer comparison decision | COMPLETE - KEEP-BYTE | PASS: fixed English, multilingual UTF-8, all-byte roundtrip/count/throughput evidence | fresh Debug and Release PASS | final run 43680505640 PASS |
+| TR11 aggregate gate | COMPLETE | PASS with derived component statuses and required final line | fresh Debug, Release, and UBSan trap-mode 15/15 PASS | final run 43680505640: 10/10 PASS |
 
 ## Exit checklist
 
@@ -240,10 +241,10 @@ suite pass. Hosted evidence must reference the final commit, not the baseline.
       are recorded with limitations.
 - [x] Fresh warning-clean Debug and Release builds and complete CTest pass.
 - [x] Locally available UBSan trap-mode evidence passes; ASan/LSan runtimes are
-      unavailable in bundled MinGW and remain covered by the pending hosted job.
-- [ ] Final hosted matrix passes every supported job at the final commit.
+      unavailable in bundled MinGW; hosted ASan/LSan/UBSan passed.
+- [x] Final hosted matrix passes every supported job at the verified implementation commit.
 - [x] The real aggregate output contains `TR11 FINAL RESULT: PASS`.
-- [ ] ROADMAP, ARCHITECTURE, README, headers, and this ledger agree.
-- [ ] TR11 Implementation and Verification are COMPLETE; Approval and Release
+- [x] ROADMAP, ARCHITECTURE, README, headers, and this ledger agree.
+- [x] TR11 Implementation and Verification are COMPLETE; Approval and Release
       remain UNSET.
 
