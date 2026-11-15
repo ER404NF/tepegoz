@@ -100,6 +100,11 @@ target_link_libraries(tokenizer_tests PRIVATE tepegoz_engine)
 add_test(NAME tokenizer_tests COMMAND tokenizer_tests)
 set_tests_properties(tokenizer_tests PROPERTIES LABELS "tokenizer;tr11")
 
+add_executable(tokenizer_decision engine/tests/tokenizer_decision.c)
+target_link_libraries(tokenizer_decision PRIVATE tepegoz_engine)
+add_test(NAME tokenizer_decision COMMAND tokenizer_decision)
+set_tests_properties(tokenizer_decision PROPERTIES LABELS "tokenizer;decision;tr11")
+
 add_executable(sha256_tests
         engine/tests/sha256_tests.c
         engine/src/ml_sha256_test.c
@@ -153,6 +158,7 @@ if (MSVC)
     target_compile_options(dataset_close_failure PRIVATE /W4 /WX)
     target_compile_options(review_regressions PRIVATE /W4 /WX)
     target_compile_options(tokenizer_tests PRIVATE /W4 /WX)
+    target_compile_options(tokenizer_decision PRIVATE /W4 /WX)
     target_compile_options(sha256_tests PRIVATE /W4 /WX)
     target_compile_options(dataset_manifest_tests PRIVATE /W4 /WX)
     target_compile_options(dataset_pipeline_tests PRIVATE /W4 /WX)
@@ -165,6 +171,7 @@ else()
     target_compile_options(dataset_close_failure PRIVATE -Wall -Wextra -Wpedantic -Werror)
     target_compile_options(review_regressions PRIVATE -Wall -Wextra -Wpedantic -Werror)
     target_compile_options(tokenizer_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    target_compile_options(tokenizer_decision PRIVATE -Wall -Wextra -Wpedantic -Werror)
     target_compile_options(sha256_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
     target_compile_options(dataset_manifest_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
     target_compile_options(dataset_pipeline_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)

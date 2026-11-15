@@ -163,3 +163,16 @@ committing output or RNG state. This avoids a corpus-sized copy but is
 O(selected-source bytes) per sample. Bounded manifest materialization also carries a
 value-only identity consisting of TEZM/filter versions and the exact canonical
 TEZM SHA-256; legacy raw-file datasets retain an explicit absent identity.
+
+The registered `cli_manifest_workflow` test exercises accepted-manifest
+publication, MLP and transformer train/save/exact-resume/test/infer, and
+rejects conflicting inputs, corrupt manifests, and resume under a different
+manifest identity.
+
+The TR11 tokenizer gate records a KEEP-BYTE decision. An evaluation-only
+304-token byte-fallback pair candidate shortened the fixed English,
+multilingual, and arbitrary-byte fixtures by 27.91%, 10.34%, and 1.17%, but its
+reference encoder was substantially slower and the fixtures provide no model-
+quality or representative-corpus evidence. The candidate is not a supported
+manifest/checkpoint tokenizer. See
+[`docs/TR11_TOKENIZER_DECISION_2026-11-15.md`](docs/TR11_TOKENIZER_DECISION_2026-11-15.md).

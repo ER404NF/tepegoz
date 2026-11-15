@@ -2075,11 +2075,25 @@ corrupt manifest, and mismatched-resume rejection. Fresh strict-warning Debug
 and Release suites pass all 13 registered tests at this boundary. The tokenizer
 comparison and final TR11 aggregate gate remain open.
 
+Nineteenth verified bounded step: the tokenizer decision gate compared byte v1
+with evaluation-only `TEZC-pair-v1`, a separately versioned 304-token candidate
+with complete byte fallback. Fixed English, multilingual UTF-8, and all-byte
+fixtures roundtrip exactly. The candidate reduced token counts by 27.91%,
+10.34%, and 1.17% respectively, while its reference encoder was substantially
+slower. The bounded fixtures do not establish model-quality or production-
+corpus gains sufficient to justify vocabulary governance, normalization,
+serialization, and checkpoint migration. The recorded decision is KEEP-BYTE;
+the aggregate TR11 gate and final platform verification remain open.
+
 Decision gate:
 
 - Compare byte-level tokens with a versioned subword tokenizer using compression
   ratio, sequence length, throughput, multilingual coverage, and reversibility.
 - Byte-level operation remains supported until evidence justifies migration.
+
+Decision outcome: KEEP-BYTE. See `TR11_TOKENIZER_DECISION_2026-11-15.md` for
+the candidate, exact fixtures, measurements, limitations, and reconsideration
+criteria.
 
 Pipeline requirements:
 

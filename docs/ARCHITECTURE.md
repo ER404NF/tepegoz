@@ -2285,6 +2285,25 @@ workflow builds fixtures through the public manifest API, invokes the real
 runner for MLP and transformer train/save/resume/test/infer, and checks corrupt,
 conflicting, and identity-mismatch failures.
 
+## TR11 tokenizer decision: KEEP-BYTE
+
+The decision gate compared canonical byte v1 against separately versioned,
+evaluation-only `TEZC-pair-v1`: 256 byte fallbacks plus 48 fixed ASCII pair
+tokens. The candidate is deterministic and exactly reversible, but it is not a
+supported `ml_tokenizer` kind and cannot appear in a manifest or checkpoint.
+This separation prevents experimental vocabulary identity from silently
+becoming a compatibility promise.
+
+On fixed English, multilingual UTF-8, and all-byte fixtures, the candidate
+reduced token count by 27.91%, 10.34%, and 1.17% respectively. Its simple
+linear-search encoder was roughly two orders of magnitude slower than byte
+encoding in the local Release microbenchmark. These fixtures do not measure
+downstream model quality or represent a production corpus, so they cannot
+justify the normalization, vocabulary governance, codec, and migration burden
+of a learned tokenizer. Byte v1 remains the only supported tokenizer. Exact
+fixtures, local throughput evidence, limitations, and reconsideration criteria
+are recorded in `TR11_TOKENIZER_DECISION_2026-11-15.md`.
+
 ## Milestone gates
 
 `ml_milestone_gate.c` prints a PASS/FAIL report per milestone. Each gate
