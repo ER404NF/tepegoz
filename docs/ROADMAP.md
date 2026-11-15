@@ -2050,6 +2050,18 @@ progress restoration, both legacy migrations, malformed tokenizer rejection,
 and late-Adam corruption preservation. Transformer checkpoint migration and
 CLI manifest selection remain open.
 
+Seventeenth verified bounded step: canonical transformer checkpoints are now
+TEZT v5. The authenticated little-endian metadata retains the v4 tokenizer and
+adds exact total/train/validation/test sizes plus the complete dataset identity.
+Resume compares those fields and the dataset content hash before replacing
+model, optimizer, RNG, or progress state. Authenticated v2-v4 training
+migrations are limited to the legacy two-way raw dataset with absent identity;
+model-only inference remains corpus-independent. Focused tests cover v5
+three-way roundtrip, identity and split mismatch preservation, malformed
+identity and unreconciled split counts under recomputed CRCs, exact resume,
+v2/v3/v4 migration, model-only migration, and I/O fault injection. CLI
+manifest selection remains open.
+
 Decision gate:
 
 - Compare byte-level tokens with a versioned subword tokenizer using compression

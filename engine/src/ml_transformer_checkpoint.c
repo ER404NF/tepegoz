@@ -23,10 +23,16 @@
 #define CHECKPOINT_PAYLOAD_FIXED_BYTES_V3 152u
 #define CHECKPOINT_PAYLOAD_FIXED_BYTES_V4 \
     (CHECKPOINT_PAYLOAD_FIXED_BYTES_V3 + ML_TOKENIZER_SERIALIZED_SIZE)
+#define CHECKPOINT_PAYLOAD_FIXED_BYTES_V5 \
+    (CHECKPOINT_PAYLOAD_FIXED_BYTES_V4 + 4u * sizeof(uint64_t) + \
+     sizeof(top_dataset_identity))
 #define CHECKPOINT_FLOAT_FORMAT_IEEE754 1u
 
 _Static_assert(sizeof(f32) == 4u, "TEZT requires 32-bit f32");
 _Static_assert(sizeof(double) == 8u, "TEZT requires 64-bit double");
+_Static_assert(sizeof(uint64_t) == 8u, "TEZT requires 64-bit uint64_t");
+_Static_assert(CHECKPOINT_PAYLOAD_FIXED_BYTES_V5 == 272u,
+               "TEZT v5 fixed metadata size must remain canonical");
 _Static_assert(FLT_RADIX == 2, "TEZT requires binary floating point");
 
 static const unsigned char k_transformer_magic[4] = { 'T', 'E', 'Z', 'T' };
@@ -75,6 +81,7 @@ typedef struct {
 } checkpoint_reader;
 
 typedef struct {
+    uint32_t version;
     ml_transformer_config model_config;
     uint32_t optimizer;
     uint64_t completed_steps;
@@ -94,6 +101,11 @@ typedef struct {
     uint64_t model_value_count;
     uint64_t adam_value_count;
     ml_tokenizer tokenizer;
+    uint64_t dataset_n;
+    uint64_t train_n;
+    uint64_t validation_n;
+    uint64_t test_n;
+    top_dataset_identity dataset_identity;
 } checkpoint_metadata;
 
 static int checkpoint_tokenizers_equal(const ml_tokenizer* a,
@@ -324,7 +336,8 @@ static int checkpoint_payload_size(size_t param_count,
     if (out_size == NULL ||
         (fixed_bytes != CHECKPOINT_PAYLOAD_FIXED_BYTES_V2 &&
          fixed_bytes != CHECKPOINT_PAYLOAD_FIXED_BYTES_V3 &&
-         fixed_bytes != CHECKPOINT_PAYLOAD_FIXED_BYTES_V4) ||
+         fixed_bytes != CHECKPOINT_PAYLOAD_FIXED_BYTES_V4 &&
+         fixed_bytes != CHECKPOINT_PAYLOAD_FIXED_BYTES_V5) ||
         (optimizer != (uint32_t)ML_CLI_OPTIMIZER_SGD &&
          optimizer != (uint32_t)ML_CLI_OPTIMIZER_ADAM)) return 0;
     copies = optimizer == (uint32_t)ML_CLI_OPTIMIZER_ADAM ? 3u : 1u;
@@ -373,7 +386,19 @@ static int checkpoint_encode_metadata(checkpoint_writer* writer,
            checkpoint_put_u64(writer, metadata->adam_step) &&
            checkpoint_put_u64(writer, metadata->model_value_count) &&
            checkpoint_put_u64(writer, metadata->adam_value_count) &&
-           checkpoint_put_bytes(writer, tokenizer, sizeof(tokenizer));
+           checkpoint_put_bytes(writer, tokenizer, sizeof(tokenizer)) &&
+           checkpoint_put_u64(writer, metadata->dataset_n) &&
+           checkpoint_put_u64(writer, metadata->train_n) &&
+           checkpoint_put_u64(writer, metadata->validation_n) &&
+           checkpoint_put_u64(writer, metadata->test_n) &&
+           checkpoint_put_u32(writer, metadata->dataset_identity.version) &&
+           checkpoint_put_u32(writer, metadata->dataset_identity.kind) &&
+           checkpoint_put_u32(
+               writer, metadata->dataset_identity.manifest_format_version) &&
+           checkpoint_put_u32(writer,
+                              metadata->dataset_identity.filter_version) &&
+           checkpoint_put_bytes(writer, metadata->dataset_identity.digest,
+                                sizeof(metadata->dataset_identity.digest));
 }
 
 static int checkpoint_decode_metadata(checkpoint_reader* reader,
@@ -385,6 +410,7 @@ static int checkpoint_decode_metadata(checkpoint_reader* reader,
     uint8_t tokenizer[ML_TOKENIZER_SERIALIZED_SIZE];
     if (metadata == NULL) return 0;
     memset(metadata, 0, sizeof(*metadata));
+    metadata->version = version;
     if (!checkpoint_get_u32(reader, &float_format) ||
         float_format != CHECKPOINT_FLOAT_FORMAT_IEEE754 ||
         !checkpoint_get_i32(reader, &metadata->model_config.d_model) ||
@@ -393,6 +419,7 @@ static int checkpoint_decode_metadata(checkpoint_reader* reader,
         return 0;
     }
     if (version == ML_TRANSFORMER_CHECKPOINT_VERSION ||
+        version == ML_TRANSFORMER_CHECKPOINT_TOKENIZER_VERSION ||
         version == ML_TRANSFORMER_CHECKPOINT_PRETOKENIZER_VERSION) {
         if (!checkpoint_get_i32(reader, &metadata->model_config.n_heads)) return 0;
     } else if (version == ML_TRANSFORMER_CHECKPOINT_LEGACY_VERSION) {
@@ -427,7 +454,8 @@ static int checkpoint_decode_metadata(checkpoint_reader* reader,
     }
     metadata->train_rng.is_seeded = (int)train_seeded;
     metadata->eval_rng.is_seeded = (int)eval_seeded;
-    if (version == ML_TRANSFORMER_CHECKPOINT_VERSION) {
+    if (version == ML_TRANSFORMER_CHECKPOINT_VERSION ||
+        version == ML_TRANSFORMER_CHECKPOINT_TOKENIZER_VERSION) {
         if (!checkpoint_get_bytes(reader, tokenizer, sizeof(tokenizer)) ||
             ml_tokenizer_deserialize(&metadata->tokenizer, tokenizer,
                                      sizeof(tokenizer)) != ML_STATUS_OK) {
@@ -435,6 +463,28 @@ static int checkpoint_decode_metadata(checkpoint_reader* reader,
         }
     } else if (ml_tokenizer_init_byte(&metadata->tokenizer) != ML_STATUS_OK) {
         return 0;
+    }
+    if (version == ML_TRANSFORMER_CHECKPOINT_VERSION) {
+        if (!checkpoint_get_u64(reader, &metadata->dataset_n) ||
+            !checkpoint_get_u64(reader, &metadata->train_n) ||
+            !checkpoint_get_u64(reader, &metadata->validation_n) ||
+            !checkpoint_get_u64(reader, &metadata->test_n) ||
+            !checkpoint_get_u32(reader,
+                                &metadata->dataset_identity.version) ||
+            !checkpoint_get_u32(reader, &metadata->dataset_identity.kind) ||
+            !checkpoint_get_u32(
+                reader,
+                &metadata->dataset_identity.manifest_format_version) ||
+            !checkpoint_get_u32(reader,
+                                &metadata->dataset_identity.filter_version) ||
+            !checkpoint_get_bytes(reader,
+                                  metadata->dataset_identity.digest,
+                                  sizeof(metadata->dataset_identity.digest)) ||
+            !top_dataset_identity_is_valid(&metadata->dataset_identity)) {
+            return 0;
+        }
+    } else {
+        top_dataset_identity_set_empty(&metadata->dataset_identity);
     }
     return 1;
 }
@@ -607,6 +657,7 @@ static ml_status checkpoint_decode(const char* path,
         !checkpoint_get_u64(&envelope, &payload_length) ||
         memcmp(magic, k_transformer_magic, sizeof(magic)) != 0 ||
         (version != ML_TRANSFORMER_CHECKPOINT_VERSION &&
+         version != ML_TRANSFORMER_CHECKPOINT_TOKENIZER_VERSION &&
          version != ML_TRANSFORMER_CHECKPOINT_PRETOKENIZER_VERSION &&
          version != ML_TRANSFORMER_CHECKPOINT_LEGACY_VERSION) ||
         payload_length > (uint64_t)(ML_TRANSFORMER_CHECKPOINT_MAX_FILE_BYTES -
@@ -630,9 +681,19 @@ static ml_status checkpoint_decode(const char* path,
                                       ? CHECKPOINT_PAYLOAD_FIXED_BYTES_V2
                                       : (version == ML_TRANSFORMER_CHECKPOINT_PRETOKENIZER_VERSION
                                              ? CHECKPOINT_PAYLOAD_FIXED_BYTES_V3
-                                             : CHECKPOINT_PAYLOAD_FIXED_BYTES_V4),
+                                             : (version == ML_TRANSFORMER_CHECKPOINT_TOKENIZER_VERSION
+                                                    ? CHECKPOINT_PAYLOAD_FIXED_BYTES_V4
+                                                    : CHECKPOINT_PAYLOAD_FIXED_BYTES_V5)),
                                  &expected_payload) ||
         expected_payload != payload.size ||
+        (version == ML_TRANSFORMER_CHECKPOINT_VERSION &&
+         (metadata->dataset_n == 0u || metadata->train_n == 0u ||
+          metadata->validation_n == 0u ||
+          metadata->train_n >= metadata->dataset_n ||
+          metadata->validation_n >
+              metadata->dataset_n - metadata->train_n ||
+          metadata->test_n != metadata->dataset_n - metadata->train_n -
+                                      metadata->validation_n)) ||
         metadata->train_rng.is_seeded != 1 || metadata->train_rng.state == 0u ||
         metadata->train_rng.initial_seed == 0u ||
         metadata->eval_rng.is_seeded != 1 || metadata->eval_rng.state == 0u ||
@@ -683,7 +744,6 @@ ml_status ml_transformer_checkpoint_save(
     if (context == NULL || config == NULL || path == NULL ||
         !ml_transformer_is_valid(&context->model) ||
         !top_dataset_is_valid(&context->dataset) ||
-        context->dataset.test_n != 0u ||
         !checkpoint_config_within_limits(&context->model.config, NULL) ||
         config->arch != ML_CLI_ARCH_TRANSFORMER || config->batch <= 0 ||
         config->seed == 0u || !isfinite(config->lr) ||
@@ -696,7 +756,7 @@ ml_status ml_transformer_checkpoint_save(
          !ml_transformer_adam_is_valid(&context->adam, &context->model)) ||
         !checkpoint_payload_size(context->model.param_count,
                                  (uint32_t)config->optimizer,
-                                 CHECKPOINT_PAYLOAD_FIXED_BYTES_V4,
+                                 CHECKPOINT_PAYLOAD_FIXED_BYTES_V5,
                                  &payload_size)) {
         return ML_STATUS_INVALID_ARGUMENT;
     }
@@ -722,6 +782,11 @@ ml_status ml_transformer_checkpoint_save(
     metadata.adam_value_count = config->optimizer == ML_CLI_OPTIMIZER_ADAM
                                     ? metadata.param_count * 2u : 0u;
     metadata.tokenizer = context->dataset.tokenizer;
+    metadata.dataset_n = (uint64_t)context->dataset.n;
+    metadata.train_n = (uint64_t)context->dataset.train_n;
+    metadata.validation_n = (uint64_t)context->dataset.val_n;
+    metadata.test_n = (uint64_t)context->dataset.test_n;
+    metadata.dataset_identity = context->dataset.identity;
     payload = (unsigned char*)checkpoint_malloc(payload_size);
     if (payload == NULL) return ML_STATUS_ERROR;
     writer.data = payload; writer.size = payload_size; writer.position = 0u;
@@ -759,8 +824,7 @@ ml_status ml_transformer_checkpoint_load(
     ml_status status;
     if (context == NULL || config == NULL || path == NULL ||
         !ml_transformer_is_valid(&context->model) ||
-        !top_dataset_is_valid(&context->dataset) ||
-        context->dataset.test_n != 0u) return ML_STATUS_INVALID_ARGUMENT;
+        !top_dataset_is_valid(&context->dataset)) return ML_STATUS_INVALID_ARGUMENT;
     status = checkpoint_decode(path, &metadata, &loaded_model, &loaded_adam);
     if (status != ML_STATUS_OK) return status;
     if (memcmp(&metadata.model_config, &context->model.config,
@@ -773,7 +837,17 @@ ml_status ml_transformer_checkpoint_load(
         metadata.epsilon != config->eps ||
         !checkpoint_tokenizers_equal(&metadata.tokenizer,
                                      &context->dataset.tokenizer) ||
-        metadata.dataset_hash != checkpoint_dataset_hash(&context->dataset)) {
+        metadata.dataset_hash != checkpoint_dataset_hash(&context->dataset) ||
+        (metadata.version == ML_TRANSFORMER_CHECKPOINT_VERSION &&
+         (metadata.dataset_n != (uint64_t)context->dataset.n ||
+          metadata.train_n != (uint64_t)context->dataset.train_n ||
+          metadata.validation_n != (uint64_t)context->dataset.val_n ||
+          metadata.test_n != (uint64_t)context->dataset.test_n ||
+          !top_dataset_identity_equal(&metadata.dataset_identity,
+                                      &context->dataset.identity))) ||
+        (metadata.version != ML_TRANSFORMER_CHECKPOINT_VERSION &&
+         (context->dataset.test_n != 0u ||
+          context->dataset.identity.version != 0u))) {
         ml_transformer_adam_free(&loaded_adam);
         ml_transformer_free(&loaded_model);
         return ML_STATUS_INVALID_STATE;

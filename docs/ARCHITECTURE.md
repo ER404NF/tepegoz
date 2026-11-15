@@ -2059,15 +2059,18 @@ split metadata or tokenizer identity. Sampling and checkpoint entry points
 perform that validation before consuming RNG state, modifying outputs, or
 serializing training state.
 
-Transformer checkpoint v4 appends the exact 40-byte `TEZK` descriptor to the
-canonical fixed metadata before model values, placing it under both its own
-CRC32C and the outer complete-payload CRC32C. Resume compares the decoded
-descriptor with the loaded dataset before replacing model or optimizer state.
-Authenticated v2 checkpoints migrate as one head plus byte tokenizer; v3 keeps
-its recorded head count and migrates as byte tokenizer. Model-only inference
-accepts both migrations because those formats could only have represented the
-byte vocabulary. The pre-existing dataset hash is unchanged, avoiding an
-ambiguous silent reinterpretation.
+Transformer checkpoint v4 appended the exact 40-byte `TEZK` descriptor to the
+canonical fixed metadata. Canonical TEZT v5 retains it and appends exact total,
+train, validation, and test counts plus the 48-byte dataset identity before
+model values. All metadata is covered by the complete-payload CRC32C; the
+tokenizer descriptor also retains its internal CRC32C. Resume compares the
+decoded tokenizer, split sizes, dataset hash, and identity before replacing
+model or optimizer state. Authenticated v2 checkpoints migrate as one head plus
+byte tokenizer; v3 keeps its recorded head count; v4 also keeps its tokenizer.
+Training resume from v2-v4 is limited to the legacy two-way raw dataset with an
+absent identity, so older files cannot silently acquire test or manifest
+semantics. Model-only inference accepts all three migrations because it does
+not require corpus state.
 
 The platform-native MLP full-state extension is now version 3. It retains the
 v2 canonical tokenizer descriptor and adds exact validation/test sizes plus

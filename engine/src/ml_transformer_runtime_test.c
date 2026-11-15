@@ -23,6 +23,12 @@
 
 #define TR3B_SENTINEL ((size_t)0xA55AA55Au)
 #define RUNTIME_TEZT_V3_FIXED_BYTES 152u
+#define RUNTIME_TEZT_V4_FIXED_BYTES \
+    (RUNTIME_TEZT_V3_FIXED_BYTES + ML_TOKENIZER_SERIALIZED_SIZE)
+#define RUNTIME_TEZT_V5_DATASET_BYTES \
+    (4u * sizeof(uint64_t) + sizeof(top_dataset_identity))
+#define RUNTIME_TEZT_V5_FIXED_BYTES \
+    (RUNTIME_TEZT_V4_FIXED_BYTES + RUNTIME_TEZT_V5_DATASET_BYTES)
 
 static int runtime_mat_empty(mat_t m) {
     return m.data == NULL && m.rows == 0 && m.cols == 0;
@@ -1129,12 +1135,16 @@ static ml_status runtime_test_checkpoint_roundtrip(void) {
     (void)remove(path);
     context.dataset.train_n -= 1u;
     context.dataset.test_n = 1u;
+    context.dataset.identity.version = TOP_DATASET_IDENTITY_VERSION;
+    context.dataset.identity.kind = TOP_DATASET_IDENTITY_KIND_MANIFEST;
+    context.dataset.identity.manifest_format_version = 1u;
+    context.dataset.identity.filter_version = 1u;
+    memset(context.dataset.identity.digest, 0x5a,
+           sizeof(context.dataset.identity.digest));
     if (!top_dataset_is_valid(&context.dataset) ||
         ml_transformer_checkpoint_save(&context, &config, path) !=
-            ML_STATUS_INVALID_ARGUMENT ||
+            ML_STATUS_OK ||
         !runtime_no_checkpoint_temporary_files(path)) goto done;
-    context.dataset.train_n += context.dataset.test_n;
-    context.dataset.test_n = 0u;
     context.dataset.tokenizer.kind = ML_TOKENIZER_KIND_EMPTY;
     if (ml_transformer_checkpoint_save(&context, &config, path) !=
             ML_STATUS_INVALID_ARGUMENT ||
@@ -1149,8 +1159,29 @@ static ml_status runtime_test_checkpoint_roundtrip(void) {
             ML_STATUS_INVALID_ARGUMENT ||
         context.model.token_embedding.data[0] != saved_value + 1.0f ||
         context.completed_steps != 99u ||
-        ml_tokenizer_init_byte(&context.dataset.tokenizer) != ML_STATUS_OK ||
-        ml_transformer_checkpoint_load(&context, &config, path) != ML_STATUS_OK ||
+        ml_tokenizer_init_byte(&context.dataset.tokenizer) != ML_STATUS_OK) {
+        goto done;
+    }
+    context.dataset.identity.digest[0] ^= 1u;
+    if (ml_transformer_checkpoint_load(&context, &config, path) !=
+            ML_STATUS_INVALID_STATE ||
+        context.model.token_embedding.data[0] != saved_value + 1.0f ||
+        context.completed_steps != 99u) {
+        goto done;
+    }
+    context.dataset.identity.digest[0] ^= 1u;
+    context.dataset.train_n += context.dataset.test_n;
+    context.dataset.test_n = 0u;
+    if (!top_dataset_is_valid(&context.dataset) ||
+        ml_transformer_checkpoint_load(&context, &config, path) !=
+            ML_STATUS_INVALID_STATE ||
+        context.model.token_embedding.data[0] != saved_value + 1.0f ||
+        context.completed_steps != 99u) {
+        goto done;
+    }
+    --context.dataset.train_n;
+    context.dataset.test_n = 1u;
+    if (ml_transformer_checkpoint_load(&context, &config, path) != ML_STATUS_OK ||
         context.model.token_embedding.data[0] != saved_value ||
         context.completed_steps != 12u ||
         memcmp(&context.train_rng, &saved_rng, sizeof(saved_rng)) != 0 ||
@@ -1250,9 +1281,11 @@ static ml_status runtime_test_checkpoint_pre_tokenizer_migration(void) {
     mat_t loaded_logits = mat_alloc(2, ML_TRANSFORMER_VOCAB_SIZE);
     unsigned char* v2_data = NULL;
     unsigned char* v3_data = NULL;
+    unsigned char* legacy_v4_data = NULL;
     unsigned char* v4_data = NULL;
     size_t v2_size;
     size_t v3_size;
+    size_t legacy_v4_size;
     size_t v4_size = 0u;
     ml_status load_status;
     ml_status result = ML_STATUS_ERROR;
@@ -1280,21 +1313,42 @@ static ml_status runtime_test_checkpoint_pre_tokenizer_migration(void) {
         ml_transformer_train_setup(&context, &config) != ML_STATUS_OK ||
         ml_transformer_checkpoint_save(&context, &config, path) != ML_STATUS_OK ||
         !runtime_read_complete_file(path, &v4_data, &v4_size) ||
-        v4_size <= 16u + RUNTIME_TEZT_V3_FIXED_BYTES +
-                       ML_TOKENIZER_SERIALIZED_SIZE + 4u) {
+        v4_size <= 16u + RUNTIME_TEZT_V5_FIXED_BYTES + 4u) {
         goto done;
     }
 
+    /* v4 has tokenizer identity but no split or manifest identity. */
+    legacy_v4_size = v4_size - RUNTIME_TEZT_V5_DATASET_BYTES;
+    legacy_v4_data = (unsigned char*)malloc(legacy_v4_size);
+    if (legacy_v4_data == NULL) goto done;
+    memcpy(legacy_v4_data, v4_data,
+           16u + RUNTIME_TEZT_V4_FIXED_BYTES);
+    memcpy(legacy_v4_data + 16u + RUNTIME_TEZT_V4_FIXED_BYTES,
+           v4_data + 16u + RUNTIME_TEZT_V5_FIXED_BYTES,
+           v4_size - (16u + RUNTIME_TEZT_V5_FIXED_BYTES));
+    runtime_store_u32_le(legacy_v4_data + 4u,
+                         ML_TRANSFORMER_CHECKPOINT_TOKENIZER_VERSION);
+    runtime_store_u64_le(legacy_v4_data + 8u,
+                         (uint64_t)(legacy_v4_size - 20u));
+    if (!runtime_rechecksum_tezt(legacy_v4_data, legacy_v4_size) ||
+        !runtime_write_complete_file(path, legacy_v4_data, legacy_v4_size) ||
+        ml_transformer_checkpoint_load(&context, &config, path) != ML_STATUS_OK ||
+        ml_transformer_checkpoint_load_model(&loaded, path) != ML_STATUS_OK ||
+        loaded.config.n_heads != 1) {
+        goto done;
+    }
+    ml_transformer_free(&loaded);
+
     /* v3 has n_heads but predates the tokenizer descriptor. */
-    v3_size = v4_size - ML_TOKENIZER_SERIALIZED_SIZE;
+    v3_size = legacy_v4_size - ML_TOKENIZER_SERIALIZED_SIZE;
     v3_data = (unsigned char*)malloc(v3_size);
     if (v3_data == NULL) goto done;
-    memcpy(v3_data, v4_data, 16u + RUNTIME_TEZT_V3_FIXED_BYTES);
+    memcpy(v3_data, legacy_v4_data, 16u + RUNTIME_TEZT_V3_FIXED_BYTES);
     memcpy(v3_data + 16u + RUNTIME_TEZT_V3_FIXED_BYTES,
-           v4_data + 16u + RUNTIME_TEZT_V3_FIXED_BYTES +
+           legacy_v4_data + 16u + RUNTIME_TEZT_V3_FIXED_BYTES +
                ML_TOKENIZER_SERIALIZED_SIZE,
-           v4_size - (16u + RUNTIME_TEZT_V3_FIXED_BYTES +
-                      ML_TOKENIZER_SERIALIZED_SIZE));
+           legacy_v4_size - (16u + RUNTIME_TEZT_V3_FIXED_BYTES +
+                             ML_TOKENIZER_SERIALIZED_SIZE));
     runtime_store_u32_le(v3_data + 4u,
                          ML_TRANSFORMER_CHECKPOINT_PRETOKENIZER_VERSION);
     runtime_store_u64_le(v3_data + 8u, (uint64_t)(v3_size - 20u));
@@ -1337,6 +1391,7 @@ static ml_status runtime_test_checkpoint_pre_tokenizer_migration(void) {
 done:
     free(v2_data);
     free(v3_data);
+    free(legacy_v4_data);
     free(v4_data);
     mat_free(&source_logits);
     mat_free(&loaded_logits);
@@ -1381,19 +1436,17 @@ static ml_status runtime_test_checkpoint_v3_preserves_heads(void) {
         ml_transformer_train_setup(&context, &config) != ML_STATUS_OK ||
         ml_transformer_checkpoint_save(&context, &config, path) != ML_STATUS_OK ||
         !runtime_read_complete_file(path, &v4_data, &v4_size) ||
-        v4_size <= 16u + RUNTIME_TEZT_V3_FIXED_BYTES +
-                       ML_TOKENIZER_SERIALIZED_SIZE + 4u) {
+        v4_size <= 16u + RUNTIME_TEZT_V5_FIXED_BYTES + 4u) {
         goto done;
     }
-    v3_size = v4_size - ML_TOKENIZER_SERIALIZED_SIZE;
+    v3_size = v4_size - ML_TOKENIZER_SERIALIZED_SIZE -
+              RUNTIME_TEZT_V5_DATASET_BYTES;
     v3_data = (unsigned char*)malloc(v3_size);
     if (v3_data == NULL) goto done;
     memcpy(v3_data, v4_data, 16u + RUNTIME_TEZT_V3_FIXED_BYTES);
     memcpy(v3_data + 16u + RUNTIME_TEZT_V3_FIXED_BYTES,
-           v4_data + 16u + RUNTIME_TEZT_V3_FIXED_BYTES +
-               ML_TOKENIZER_SERIALIZED_SIZE,
-           v4_size - (16u + RUNTIME_TEZT_V3_FIXED_BYTES +
-                      ML_TOKENIZER_SERIALIZED_SIZE));
+           v4_data + 16u + RUNTIME_TEZT_V5_FIXED_BYTES,
+           v4_size - (16u + RUNTIME_TEZT_V5_FIXED_BYTES));
     runtime_store_u32_le(v3_data + 4u,
                          ML_TRANSFORMER_CHECKPOINT_PRETOKENIZER_VERSION);
     runtime_store_u64_le(v3_data + 8u, (uint64_t)(v3_size - 20u));
@@ -1432,7 +1485,7 @@ static ml_status runtime_test_checkpoint_rejects_wrong_and_trailing(void) {
     f32* before_pointer;
     f32 before_value;
     uint64_t before_steps;
-    size_t offsets[3];
+    size_t offsets[4];
     size_t i;
     ml_status result = ML_STATUS_ERROR;
 
@@ -1467,10 +1520,12 @@ static ml_status runtime_test_checkpoint_rejects_wrong_and_trailing(void) {
     before_value = before_pointer[0];
     before_steps = context.completed_steps;
     offsets[0] = 20u;            /* protected dimension metadata */
-    offsets[1] = 16u + RUNTIME_TEZT_V3_FIXED_BYTES +
-                 ML_TOKENIZER_SERIALIZED_SIZE;
+    offsets[1] = 16u + RUNTIME_TEZT_V4_FIXED_BYTES +
+                 4u * sizeof(uint64_t) + 16u;
+                                      /* dataset identity digest */
+    offsets[2] = 16u + RUNTIME_TEZT_V5_FIXED_BYTES;
                                       /* first serialized model value */
-    offsets[2] = (size_t)file_size - 5u; /* final optimizer payload byte */
+    offsets[3] = (size_t)file_size - 5u; /* final optimizer payload byte */
     for (i = 0u; i < sizeof(offsets) / sizeof(offsets[0]); ++i) {
         int byte;
         if (ml_transformer_checkpoint_save(&context, &config, path) != ML_STATUS_OK) goto done;
@@ -1488,8 +1543,7 @@ static ml_status runtime_test_checkpoint_rejects_wrong_and_trailing(void) {
     /* Valid checksums cannot make malicious dimensions or non-finite state safe. */
     if (ml_transformer_checkpoint_save(&context, &config, path) != ML_STATUS_OK ||
         !runtime_read_complete_file(path, &file_data, &file_data_size) ||
-        file_data_size < 16u + RUNTIME_TEZT_V3_FIXED_BYTES +
-                             ML_TOKENIZER_SERIALIZED_SIZE + 4u) goto done;
+        file_data_size < 16u + RUNTIME_TEZT_V5_FIXED_BYTES + 4u) goto done;
     runtime_store_u32_le(file_data + 20u,
                          (uint32_t)ML_TRANSFORMER_CHECKPOINT_MAX_D_MODEL + 1u);
     if (!runtime_rechecksum_tezt(file_data, file_data_size) ||
@@ -1519,10 +1573,31 @@ static ml_status runtime_test_checkpoint_rejects_wrong_and_trailing(void) {
         ml_transformer_checkpoint_load(&context, &config, path) == ML_STATUS_OK) goto done;
     free(file_data); file_data = NULL;
 
+    /* Split counts must reconcile even when the envelope checksum is valid. */
     if (ml_transformer_checkpoint_save(&context, &config, path) != ML_STATUS_OK ||
         !runtime_read_complete_file(path, &file_data, &file_data_size)) goto done;
-    runtime_store_u32_le(file_data + 16u + RUNTIME_TEZT_V3_FIXED_BYTES +
-                             ML_TOKENIZER_SERIALIZED_SIZE,
+    runtime_store_u64_le(file_data + 16u + RUNTIME_TEZT_V4_FIXED_BYTES +
+                             3u * sizeof(uint64_t),
+                         1u);
+    if (!runtime_rechecksum_tezt(file_data, file_data_size) ||
+        !runtime_write_complete_file(path, file_data, file_data_size) ||
+        ml_transformer_checkpoint_load(&context, &config, path) == ML_STATUS_OK) goto done;
+    free(file_data); file_data = NULL;
+
+    /* Valid outer integrity cannot legitimize malformed dataset identity. */
+    if (ml_transformer_checkpoint_save(&context, &config, path) != ML_STATUS_OK ||
+        !runtime_read_complete_file(path, &file_data, &file_data_size)) goto done;
+    runtime_store_u32_le(file_data + 16u + RUNTIME_TEZT_V4_FIXED_BYTES +
+                             4u * sizeof(uint64_t) + sizeof(uint32_t),
+                         99u);
+    if (!runtime_rechecksum_tezt(file_data, file_data_size) ||
+        !runtime_write_complete_file(path, file_data, file_data_size) ||
+        ml_transformer_checkpoint_load(&context, &config, path) == ML_STATUS_OK) goto done;
+    free(file_data); file_data = NULL;
+
+    if (ml_transformer_checkpoint_save(&context, &config, path) != ML_STATUS_OK ||
+        !runtime_read_complete_file(path, &file_data, &file_data_size)) goto done;
+    runtime_store_u32_le(file_data + 16u + RUNTIME_TEZT_V5_FIXED_BYTES,
                          UINT32_C(0x7FC00000));
     if (!runtime_rechecksum_tezt(file_data, file_data_size) ||
         !runtime_write_complete_file(path, file_data, file_data_size) ||

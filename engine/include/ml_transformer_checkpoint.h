@@ -5,7 +5,8 @@
 #include "ml_status.h"
 #include "ml_transformer_train.h"
 
-#define ML_TRANSFORMER_CHECKPOINT_VERSION 4u
+#define ML_TRANSFORMER_CHECKPOINT_VERSION 5u
+#define ML_TRANSFORMER_CHECKPOINT_TOKENIZER_VERSION 4u
 #define ML_TRANSFORMER_CHECKPOINT_PRETOKENIZER_VERSION 3u
 #define ML_TRANSFORMER_CHECKPOINT_LEGACY_VERSION 2u
 
@@ -19,14 +20,16 @@
 #define ML_TRANSFORMER_CHECKPOINT_MAX_SEQUENCE 65536
 
 /*
- * TEZT v2/v3/v4 is canonical little-endian. Its payload uses fixed-width integers
+ * TEZT v2-v5 is canonical little-endian. Its payload uses fixed-width integers
  * and IEEE-754 binary32/binary64 bit patterns and ends with a CRC32C over the
  * complete metadata/model/optimizer payload. v1 files are intentionally
  * rejected because they have native-layout fields and no integrity proof.
  * Version 2 carries no n_heads field and is migrated as exactly one attention
  * head. Versions 2 and 3 predate tokenizer metadata and migrate as the
  * canonical byte tokenizer. Version 3 records n_heads explicitly. Version 4
- * records n_heads and the canonical tokenizer descriptor. New saves write v4.
+ * adds the canonical tokenizer descriptor. Version 5 adds exact split sizes
+ * and optional dataset identity. New saves write v5; training migration from
+ * v2-v4 is permitted only for the legacy two-way raw-dataset state.
  */
 
 /* Deterministic, process-global I/O fault seam for the sequential test suite. */
