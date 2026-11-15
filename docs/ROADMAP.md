@@ -250,7 +250,7 @@ be silently changed or folded into the first model implementation.
 | TR3-I | Final end-to-end acceptance | TR3-A-TR3-H | PASS |
 | TR10 | Multi-layer and multi-head capability | TR3 | PASS |
 | TR11 | Tokenizer and production data pipeline | TR10 | IN PROGRESS |
-| SCALE-0 | Accelerator/distributed scope decision | TR9 profiling | DEFERRED |
+| SCALE-0 | Accelerator/distributed scope decision | TR11 verified plus explicit owner scope inputs | DEFERRED |
 | SC1 | Accelerator backend | SCALE-0 approved | DEFERRED |
 | SC2 | Distributed training and recovery | SC1 | DEFERRED |
 | SC3 | Controlled pretraining and scaling laws | SC2 | DEFERRED |
@@ -2061,6 +2061,19 @@ three-way roundtrip, identity and split mismatch preservation, malformed
 identity and unreconciled split counts under recomputed CRCs, exact resume,
 v2/v3/v4 migration, model-only migration, and I/O fault injection. CLI
 manifest selection remains open.
+
+Eighteenth verified bounded step: the real runner now accepts exactly one of
+legacy `--data` or canonical `--manifest` for training. Manifest mode loads and
+reauthenticates TEZM sources into the explicit three-way dataset used by both
+MLP and transformer training; checkpoint resume enforces the persisted dataset
+identity. A separate `test --manifest ... --ckpt ...` mode refuses raw data and
+missing checkpoints and computes loss only from the TEST partition. Training
+evaluation remains VALIDATION-only and inference remains corpus-independent.
+The registered cross-platform workflow exercises manifest construction,
+train/save/resume/test/infer for both architectures, plus conflicting input,
+corrupt manifest, and mismatched-resume rejection. Fresh strict-warning Debug
+and Release suites pass all 13 registered tests at this boundary. The tokenizer
+comparison and final TR11 aggregate gate remain open.
 
 Decision gate:
 

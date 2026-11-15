@@ -1,6 +1,6 @@
 # TR11 Execution Plan
 
-Status date: 2026-11-14
+Status date: 2026-11-15
 
 This document is the working implementation and verification ledger for
 TR11 - Tokenizer and production data pipeline. `ROADMAP.md` remains the status
@@ -216,7 +216,7 @@ suite pass. Hosted evidence must reference the final commit, not the baseline.
 | Versioned filtering/contamination policy | COMPLETE | PASS | Debug and Release 12/12 PASS | run 43634570979: 10/10 PASS |
 | Deterministic streamed/sharded materialization | COMPLETE - bounded adapter plus authenticated logical-source shard plan/sampler | PASS | fresh Debug and Release 12/12 PASS | NOT RUN |
 | Exact reconciliation | COMPLETE - policy/source/split/reason/shard totals | PASS | fresh Debug and Release 12/12 PASS | NOT RUN |
-| Training/checkpoint/CLI integration | IN PROGRESS - identity foundation, MLP v3, and transformer TEZT v5 complete; CLI open | PASS for completed scope | fresh Debug and Release 12/12 PASS | NOT RUN |
+| Training/checkpoint/CLI integration | COMPLETE - manifest load, MLP v3, transformer TEZT v5, explicit held-out test mode | PASS including real MLP/transformer runner workflow and negative cases | fresh Debug and Release 13/13 PASS | NOT RUN |
 | Tokenizer comparison decision | NOT STARTED | NOT RUN | NOT RUN | NOT RUN |
 | TR11 aggregate gate | NOT STARTED | NOT RUN | NOT RUN | NOT RUN |
 
@@ -230,12 +230,12 @@ suite pass. Hosted evidence must reference the final commit, not the baseline.
       evaluation undetected under the documented policy.
 - [x] Encoding/language/quality/unsafe-content/personal-data decisions have
       stable reason codes and documented limitations.
-- [ ] Stream/shard ordering and identity are deterministic for a fixed seed.
-- [ ] All input, accepted, rejected, split, token, reason, and shard totals
+- [x] Stream/shard ordering and identity are deterministic for a fixed seed.
+- [x] All input, accepted, rejected, split, token, reason, and shard totals
       reconcile exactly.
-- [ ] Legacy raw-file behavior remains compatible.
-- [ ] Manifest build/train/resume/test/infer CLI success and failure paths pass.
-- [ ] Checkpoint split and dataset identities are versioned and migration-safe.
+- [x] Legacy raw-file behavior remains compatible.
+- [x] Manifest build/train/resume/test/infer CLI success and failure paths pass.
+- [x] Checkpoint split and dataset identities are versioned and migration-safe.
 - [ ] Byte-versus-subword measurements and the KEEP-BYTE or migration decision
       are recorded with limitations.
 - [ ] Fresh warning-clean Debug and Release builds and complete CTest pass.

@@ -108,6 +108,14 @@ void ml_train_context_free(ml_train_context* tc);
 ml_status ml_train_eval_loss(ml_train_context* tc, const ml_cli_config* cfg, f32* out_val_loss);
 
 /*
+ * Compute loss from the manifest-defined test partition without applying an
+ * update. The context must have a nonempty TEST split (raw-file datasets do
+ * not). Arguments and aliasing rules are identical to ml_train_eval_loss.
+ */
+ml_status ml_train_test_loss(ml_train_context* tc, const ml_cli_config* cfg,
+                             f32* out_test_loss);
+
+/*
  * Run the core training loop for cfg->steps iterations: sample a batch
  * from the training split, forward, backward, apply the parameter update.
  * The update is SGD (ml_model_apply_gradients, using cfg->lr) or Adam

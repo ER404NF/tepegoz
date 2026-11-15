@@ -557,6 +557,7 @@ static ml_status manifest_test_file_persistence(void) {
     ml_dataset_manifest_record records[3];
     ml_dataset_manifest_record loaded[3];
     ml_dataset_manifest_record before[3];
+    ml_dataset_manifest_record* allocated = NULL;
     uint8_t canonical[MANIFEST_TEST_CONTAINER_SIZE];
     uint8_t disk[MANIFEST_TEST_CONTAINER_SIZE + 1u];
     uint8_t malformed[MANIFEST_TEST_CONTAINER_SIZE + 1u];
@@ -565,6 +566,7 @@ static ml_status manifest_test_file_persistence(void) {
     size_t canonical_size = 0u;
     size_t disk_size = 0u;
     size_t loaded_count = 0u;
+    size_t allocated_count = 0u;
     size_t i;
     ml_status result = ML_STATUS_ERROR;
 
@@ -585,8 +587,27 @@ static ml_status manifest_test_file_persistence(void) {
         loaded_count != 3u ||
         strcmp(loaded[0].source, "a://validation") != 0 ||
         strcmp(loaded[1].source, "m://test") != 0 ||
-        strcmp(loaded[2].source, "z://train") != 0) {
+        strcmp(loaded[2].source, "z://train") != 0 ||
+        ml_dataset_manifest_load_alloc(path, &allocated,
+                                       &allocated_count) != ML_STATUS_OK ||
+        allocated_count != 3u ||
+        memcmp(allocated, loaded, sizeof(loaded)) != 0) {
         goto cleanup;
+    }
+    ml_dataset_manifest_records_free(allocated);
+    allocated = NULL;
+    allocated_count = 0u;
+    for (i = 1u; i <= 2u; ++i) {
+        ml_dataset_manifest_test_set_fault(
+            ML_DATASET_MANIFEST_FAULT_ALLOCATE, i);
+        if (ml_dataset_manifest_load_alloc(path, &allocated,
+                                           &allocated_count) !=
+                ML_STATUS_ERROR) {
+            ml_dataset_manifest_test_reset_fault();
+            goto cleanup;
+        }
+        ml_dataset_manifest_test_reset_fault();
+        if (allocated != NULL || allocated_count != 0u) goto cleanup;
     }
 
     for (i = 0u; i < sizeof(save_faults) / sizeof(save_faults[0]); ++i) {
@@ -713,6 +734,7 @@ static ml_status manifest_test_file_persistence(void) {
 
 cleanup:
     ml_dataset_manifest_test_reset_fault();
+    ml_dataset_manifest_records_free(allocated);
     (void)remove(path);
     (void)remove(temporary);
     return result;

@@ -862,6 +862,74 @@ ml_status ml_dataset_manifest_load_file(
     return status;
 }
 
+ml_status ml_dataset_manifest_load_alloc(
+    const char* path,
+    ml_dataset_manifest_record** output_records,
+    size_t* output_count) {
+    uint8_t* encoded = NULL;
+    ml_dataset_manifest_record* staged = NULL;
+    size_t encoded_size = 0u;
+    size_t path_length;
+    size_t record_count;
+    size_t decoded_count = 0u;
+    uint64_t encoded_count;
+    ml_status status;
+    if (!manifest_path_length(path, &path_length) || output_records == NULL ||
+        output_count == NULL || *output_records != NULL || *output_count != 0u ||
+        manifest_ranges_overlap(path, path_length + 1u, output_records,
+                                sizeof(*output_records)) ||
+        manifest_ranges_overlap(path, path_length + 1u, output_count,
+                                sizeof(*output_count)) ||
+        manifest_ranges_overlap(output_records, sizeof(*output_records),
+                                output_count, sizeof(*output_count))) {
+        return ML_STATUS_INVALID_ARGUMENT;
+    }
+    status = manifest_read_file(path, &encoded, &encoded_size);
+    if (status != ML_STATUS_OK) return status;
+    if (encoded_size < ML_DATASET_MANIFEST_HEADER_SIZE +
+                           ML_DATASET_MANIFEST_FOOTER_SIZE ||
+        memcmp(encoded, "TEZM", 4u) != 0 ||
+        manifest_get_u32_le(encoded + 4u) !=
+            ML_DATASET_MANIFEST_FORMAT_VERSION) {
+        status = ML_STATUS_INVALID_STATE;
+        goto done;
+    }
+    encoded_count = manifest_get_u64_le(encoded + 8u);
+    if (encoded_count == 0u ||
+        encoded_count > (uint64_t)ML_DATASET_MANIFEST_MAX_RECORDS ||
+        encoded_count > (uint64_t)(SIZE_MAX / sizeof(*staged))) {
+        status = ML_STATUS_INVALID_STATE;
+        goto done;
+    }
+    record_count = (size_t)encoded_count;
+    staged = (ml_dataset_manifest_record*)manifest_malloc(
+        record_count * sizeof(*staged));
+    if (staged == NULL) {
+        status = ML_STATUS_ERROR;
+        goto done;
+    }
+    status = ml_dataset_manifest_deserialize(staged, record_count,
+                                             &decoded_count, encoded,
+                                             encoded_size);
+    if (status != ML_STATUS_OK || decoded_count != record_count) {
+        status = ML_STATUS_INVALID_STATE;
+        goto done;
+    }
+    *output_records = staged;
+    *output_count = decoded_count;
+    staged = NULL;
+    status = ML_STATUS_OK;
+
+done:
+    free(staged);
+    free(encoded);
+    return status;
+}
+
+void ml_dataset_manifest_records_free(ml_dataset_manifest_record* records) {
+    free(records);
+}
+
 static ml_status manifest_record_prepare(
     ml_dataset_manifest_record* output,
     const char* source,

@@ -2247,8 +2247,7 @@ bounded by context size, while its O(source bytes) work per sample is an
 intentional correctness/performance trade-off. Indexed offsets, authenticated
 block caches, prefetch, and concurrent readers remain performance debt and
 must demonstrate bit-for-bit sampling equivalence plus safe cache invalidation
-before adoption. Training/checkpoint/CLI connection remains a separate TR11
-step.
+before adoption.
 
 The dataset identity connection is value-only and has an exact-zero legacy
 raw-file state. Manifest materialization installs identity v1 containing the
@@ -2258,9 +2257,33 @@ source-sorted TEZR encodings through SHA-256, so it is byte-identical to the
 serialized footer without allocating the complete container. Invalid policy,
 aliasing, or encoding failure preserves the caller digest. The bounded adapter
 stages this identity with tokens, split sizes, and tokenizer, and publishes all
-fields together only after the complete source copy validates. Checkpoint
-formats still require an explicit version migration before three-way datasets
-can train or resume.
+fields together only after the complete source copy validates. MLP v3 and TEZT
+v5 checkpoints persist the resulting identity and exact split sizes.
+
+## TR11 manifest CLI and held-out test execution
+
+The runner accepts two deliberately distinct training inputs. `--data` retains
+the legacy single-file, two-way byte split for compatibility. `--manifest`
+loads one authenticated TEZM, reauthenticates every source through the bounded
+materializer, and preserves its explicit train/validation/test boundaries and
+identity. The parser requires exactly one selection and never falls back after
+manifest failure.
+
+`test` is a separate runner mode rather than an overloaded training cadence. It
+requires `--manifest` plus an existing checkpoint, restores the complete
+dataset/model/optimizer/RNG identity, and samples only the TEST partition. It
+does not optimize or save. Training-time evaluation continues to select only
+VALIDATION, while inference is intentionally corpus-independent and relies on
+the checkpoint tokenizer and model identity. Both architectures use the same
+split contract; their internal batch representations remain architecture
+specific.
+
+Alternatives rejected were treating test as another `eval_every` event, which
+risks test-set feedback during training, and accepting `--data` in test mode,
+which has no persisted test partition or manifest identity. A dedicated CTest
+workflow builds fixtures through the public manifest API, invokes the real
+runner for MLP and transformer train/save/resume/test/infer, and checks corrupt,
+conflicting, and identity-mismatch failures.
 
 ## Milestone gates
 

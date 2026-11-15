@@ -157,6 +157,19 @@ ml_status ml_dataset_manifest_load_file(
     size_t* output_count);
 
 /*
+ * Ownership-returning form for callers that cannot know record count before
+ * authenticating the file. *output_records must be NULL and *output_count 0.
+ * Success returns one heap array released by ml_dataset_manifest_records_free.
+ * Every failure preserves the exact-empty outputs.
+ */
+ml_status ml_dataset_manifest_load_alloc(
+    const char* path,
+    ml_dataset_manifest_record** output_records,
+    size_t* output_count);
+
+void ml_dataset_manifest_records_free(ml_dataset_manifest_record* records);
+
+/*
  * Construct a record from an in-memory source. source and authorization are
  * required non-empty UTF-8-agnostic byte strings terminated by NUL. Content is
  * hashed exactly as supplied. All inputs must be disjoint from output. Failure

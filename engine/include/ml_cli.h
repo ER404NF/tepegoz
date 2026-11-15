@@ -13,7 +13,8 @@ typedef enum {
     ML_CLI_MODE_VERSION = 1,
     ML_CLI_MODE_HELP = 2,
     ML_CLI_MODE_TRAIN = 3,
-    ML_CLI_MODE_INFER = 4
+    ML_CLI_MODE_INFER = 4,
+    ML_CLI_MODE_TEST = 5
 } ml_cli_mode;
 
 /*
@@ -29,10 +30,9 @@ typedef enum {
 } ml_cli_arch;
 
 /*
- * Training optimizer choice. Only meaningful for ML_CLI_MODE_TRAIN --
- * --optimizer, --beta1, --beta2, --eps are parsed only in the train
- * branch, not via the shared common-option parser, since infer mode does
- * no training and these flags don't apply there.
+ * Training optimizer choice. Meaningful for ML_CLI_MODE_TRAIN and required
+ * to match the restored checkpoint in ML_CLI_MODE_TEST. The optimizer flags
+ * do not apply to inference.
  */
 typedef enum {
     ML_CLI_OPTIMIZER_SGD = 0,
@@ -44,6 +44,7 @@ typedef struct {
     ml_cli_arch arch;
 
     const char* data_path;
+    const char* manifest_path;
     const char* ckpt_path;
     const char* prompt;
 

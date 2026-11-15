@@ -1,6 +1,7 @@
 #include "ml_transformer_train.h"
 
 #include "ml_transformer_checkpoint.h"
+#include "ml_dataset_pipeline.h"
 
 #include <math.h>
 #include <errno.h>
@@ -20,7 +21,8 @@ void ml_transformer_train_context_set_empty(ml_transformer_train_context* contex
 
 static int ml_transformer_training_config_valid(const ml_cli_config* config) {
     return config != NULL && config->arch == ML_CLI_ARCH_TRANSFORMER &&
-           config->data_path != NULL && config->seed > 0u &&
+           ((config->data_path == NULL) !=
+            (config->manifest_path == NULL)) && config->seed > 0u &&
            config->seed <= UINT32_MAX && config->batch > 0 && config->steps > 0 &&
            config->n_layers > 0 && config->n_heads > 0 && config->d_model > 0 &&
            config->d_model % config->n_heads == 0 && config->d_ff > 0 &&
@@ -51,9 +53,11 @@ static int ml_transformer_train_context_is_valid(
         context->dataset.tokens == NULL ||
         context->dataset.n == 0u || context->dataset.train_n == 0u ||
         context->dataset.val_n == 0u ||
-        context->dataset.test_n != 0u ||
         context->dataset.train_n > context->dataset.n ||
-        context->dataset.val_n != context->dataset.n - context->dataset.train_n ||
+        context->dataset.val_n > context->dataset.n - context->dataset.train_n ||
+        context->dataset.test_n != context->dataset.n -
+                                       context->dataset.train_n -
+                                       context->dataset.val_n ||
         !ml_transformer_rng_is_valid(&context->train_rng) ||
         !ml_transformer_rng_is_valid(&context->eval_rng) ||
         !ml_transformer_is_valid(&context->model) ||
@@ -99,6 +103,34 @@ void ml_transformer_train_context_free(ml_transformer_train_context* context) {
     ml_transformer_train_context_set_empty(context);
 }
 
+static ml_status ml_transformer_load_dataset(
+    top_dataset* dataset,
+    const ml_cli_config* config) {
+    ml_dataset_manifest_record* records = NULL;
+    size_t record_count = 0u;
+    ml_status status;
+    if (dataset == NULL || config == NULL ||
+        ((config->data_path == NULL) == (config->manifest_path == NULL))) {
+        return ML_STATUS_INVALID_ARGUMENT;
+    }
+    if (config->manifest_path == NULL) {
+        status = top_dataset_load_bytes(dataset, config->data_path);
+        if (status == ML_STATUS_OK) {
+            status = top_dataset_split(dataset,
+                                       ML_TRANSFORMER_TRAIN_FRACTION);
+        }
+        return status;
+    }
+    status = ml_dataset_manifest_load_alloc(config->manifest_path, &records,
+                                            &record_count);
+    if (status == ML_STATUS_OK) {
+        status = ml_dataset_materialize_top_dataset(records, record_count,
+                                                    dataset);
+    }
+    ml_dataset_manifest_records_free(records);
+    return status;
+}
+
 ml_status ml_transformer_train_setup(ml_transformer_train_context* context,
                                      const ml_cli_config* config) {
     ml_transformer_train_context replacement;
@@ -127,8 +159,7 @@ ml_status ml_transformer_train_setup(ml_transformer_train_context* context,
     ml_transformer_gradients_set_empty(&replacement.gradients);
     ml_transformer_adam_set_empty(&replacement.adam);
     ml_transformer_workspace_set_empty(&replacement.workspace);
-    if (top_dataset_load_bytes(&replacement.dataset, config->data_path) != ML_STATUS_OK ||
-        top_dataset_split(&replacement.dataset, ML_TRANSFORMER_TRAIN_FRACTION) != ML_STATUS_OK ||
+    if (ml_transformer_load_dataset(&replacement.dataset, config) != ML_STATUS_OK ||
         !ml_rng_seed(&replacement.train_rng,
                      (uint32_t)config->seed ^ ML_TRANSFORMER_TRAIN_STREAM_TAG) ||
         !ml_rng_seed(&replacement.eval_rng,
@@ -161,7 +192,7 @@ ml_status ml_transformer_train_setup(ml_transformer_train_context* context,
                 result = ML_STATUS_IO_ERROR;
                 goto fail;
             }
-        } else if (errno != ENOENT) {
+        } else if (errno != ENOENT || config->mode == ML_CLI_MODE_TEST) {
             result = ML_STATUS_IO_ERROR;
             goto fail;
         }
@@ -189,13 +220,30 @@ static int ml_transformer_uniform_index(ml_rng* rng, size_t count, size_t* out) 
 }
 
 static ml_status ml_transformer_sample_sequences(ml_transformer_train_context* context,
-                                                 int is_train) {
-    const size_t split_start = is_train ? 0u : context->dataset.train_n;
-    const size_t split_count = is_train ? context->dataset.train_n : context->dataset.val_n;
+                                                 top_dataset_partition partition) {
+    size_t split_start;
+    size_t split_count;
     const size_t sequence = (size_t)context->workspace.sequence_length;
-    ml_rng* rng = is_train ? &context->train_rng : &context->eval_rng;
-    const size_t starts = split_count > sequence ? split_count - sequence : 0u;
+    ml_rng* rng;
+    size_t starts;
     int b;
+
+    if (partition == TOP_DATASET_PARTITION_TRAIN) {
+        split_start = 0u;
+        split_count = context->dataset.train_n;
+        rng = &context->train_rng;
+    } else if (partition == TOP_DATASET_PARTITION_VALIDATION) {
+        split_start = context->dataset.train_n;
+        split_count = context->dataset.val_n;
+        rng = &context->eval_rng;
+    } else if (partition == TOP_DATASET_PARTITION_TEST) {
+        split_start = context->dataset.train_n + context->dataset.val_n;
+        split_count = context->dataset.test_n;
+        rng = &context->eval_rng;
+    } else {
+        return ML_STATUS_INVALID_ARGUMENT;
+    }
+    starts = split_count > sequence ? split_count - sequence : 0u;
 
     if (starts == 0u || starts > UINT32_MAX) return ML_STATUS_INVALID_ARGUMENT;
     for (b = 0; b < context->workspace.batch_size; ++b) {
@@ -213,14 +261,12 @@ static ml_status ml_transformer_sample_sequences(ml_transformer_train_context* c
 }
 
 static ml_status ml_transformer_batch_loss(ml_transformer_train_context* context,
-                                           ml_rng* unused,
-                                           int is_train,
+                                           top_dataset_partition partition,
                                            f32* out_loss,
                                            int backward) {
     ml_status status;
-    (void)unused;
 
-    status = ml_transformer_sample_sequences(context, is_train);
+    status = ml_transformer_sample_sequences(context, partition);
     if (status == ML_STATUS_OK) {
         status = ml_transformer_forward(&context->model, context->batch_tokens,
                                         context->batch_token_count,
@@ -265,7 +311,7 @@ ml_status ml_transformer_train_step(ml_transformer_train_context* context,
                                       (size_t)config->max_seq_len) {
         return ML_STATUS_INVALID_ARGUMENT;
     }
-    status = ml_transformer_batch_loss(context, &context->train_rng, 1,
+    status = ml_transformer_batch_loss(context, TOP_DATASET_PARTITION_TRAIN,
                                        out_loss, 1);
     if (status != ML_STATUS_OK) return status;
     if (config->optimizer == ML_CLI_OPTIMIZER_ADAM) {
@@ -286,7 +332,19 @@ ml_status ml_transformer_eval_loss(ml_transformer_train_context* context,
                                    f32* out_loss) {
     if (context == NULL || out_loss == NULL ||
         !ml_transformer_training_config_valid(config)) return ML_STATUS_INVALID_ARGUMENT;
-    return ml_transformer_batch_loss(context, &context->eval_rng, 0,
+    return ml_transformer_batch_loss(context,
+                                     TOP_DATASET_PARTITION_VALIDATION,
+                                     out_loss, 0);
+}
+
+ml_status ml_transformer_test_loss(ml_transformer_train_context* context,
+                                   const ml_cli_config* config,
+                                   f32* out_loss) {
+    if (context == NULL || out_loss == NULL ||
+        !ml_transformer_training_config_valid(config)) {
+        return ML_STATUS_INVALID_ARGUMENT;
+    }
+    return ml_transformer_batch_loss(context, TOP_DATASET_PARTITION_TEST,
                                      out_loss, 0);
 }
 

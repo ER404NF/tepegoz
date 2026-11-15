@@ -185,7 +185,7 @@ static ml_status ml_cli_parse_common_option(int argc,
         return ML_STATUS_OK;
     }
 
-    if (cfg->mode != ML_CLI_MODE_TRAIN) {
+    if (cfg->mode != ML_CLI_MODE_TRAIN && cfg->mode != ML_CLI_MODE_TEST) {
         *handled = 0;
         return ML_STATUS_OK;
     }
@@ -298,6 +298,7 @@ void ml_cli_config_set_defaults(ml_cli_config* cfg) {
     cfg->mode = ML_CLI_MODE_SMOKE;
     cfg->arch = ML_CLI_DEFAULT_ARCH;
     cfg->data_path = NULL;
+    cfg->manifest_path = NULL;
     cfg->ckpt_path = NULL;
     cfg->prompt = NULL;
     cfg->seed = ML_CLI_DEFAULT_SEED;
@@ -357,8 +358,9 @@ ml_status ml_cli_parse(int argc, char** argv, ml_cli_config* out_cfg) {
         return argc == 2 ? ML_STATUS_OK : ML_STATUS_INVALID_ARGUMENT;
     }
 
-    if (ml_cli_is_flag(argv[1], "train")) {
-        cfg.mode = ML_CLI_MODE_TRAIN;
+    if (ml_cli_is_flag(argv[1], "train") || ml_cli_is_flag(argv[1], "test")) {
+        cfg.mode = ml_cli_is_flag(argv[1], "train") ?
+                   ML_CLI_MODE_TRAIN : ML_CLI_MODE_TEST;
 
         for (i = 2; i < argc; i++) {
             int handled = 0;
@@ -378,7 +380,19 @@ ml_status ml_cli_parse(int argc, char** argv, ml_cli_config* out_cfg) {
                 }
 
                 i += 1;
+                if (cfg.data_path != NULL || cfg.manifest_path != NULL) {
+                    return ML_STATUS_INVALID_ARGUMENT;
+                }
                 cfg.data_path = argv[i];
+            } else if (ml_cli_is_flag(argv[i], "--manifest")) {
+                if (!ml_cli_has_value(argc, i)) {
+                    return ML_STATUS_INVALID_ARGUMENT;
+                }
+                i += 1;
+                if (cfg.data_path != NULL || cfg.manifest_path != NULL) {
+                    return ML_STATUS_INVALID_ARGUMENT;
+                }
+                cfg.manifest_path = argv[i];
             } else if (ml_cli_is_flag(argv[i], "--ckpt")) {
                 if (!ml_cli_has_value(argc, i)) {
                     return ML_STATUS_INVALID_ARGUMENT;
@@ -438,7 +452,10 @@ ml_status ml_cli_parse(int argc, char** argv, ml_cli_config* out_cfg) {
             }
         }
 
-        if (cfg.data_path == NULL || ml_cli_validate_training_numeric(&cfg) != ML_STATUS_OK ||
+        if ((cfg.data_path == NULL) == (cfg.manifest_path == NULL) ||
+            (cfg.mode == ML_CLI_MODE_TEST &&
+             (cfg.data_path != NULL || cfg.ckpt_path == NULL)) ||
+            ml_cli_validate_training_numeric(&cfg) != ML_STATUS_OK ||
             (cfg.arch == ML_CLI_ARCH_TRANSFORMER &&
              cfg.d_model % cfg.n_heads != 0)) {
             return ML_STATUS_INVALID_ARGUMENT;
@@ -527,6 +544,8 @@ const char* ml_cli_mode_to_string(ml_cli_mode mode) {
             return "train";
         case ML_CLI_MODE_INFER:
             return "infer";
+        case ML_CLI_MODE_TEST:
+            return "test";
         default:
             return "unknown";
     }
@@ -562,10 +581,14 @@ void ml_cli_print_usage(const char* program_name) {
     printf("  %s smoke                   -> run smoke path\n", name);
     printf("  %s version                 -> print version only\n", name);
     printf("  %s --help                  -> print this help\n", name);
-    printf("  %s train --data PATH [options]\n", name);
+    printf("  %s train (--data PATH | --manifest PATH) [options]\n", name);
+    printf("  %s test --manifest PATH --ckpt PATH [options]\n", name);
     printf("  %s infer --ckpt PATH --prompt TEXT [options]\n", name);
     printf("\n");
-    printf("Train options:\n");
+    printf("Train/test options:\n");
+    printf("  --data PATH      legacy raw-file dataset\n");
+    printf("  --manifest PATH  canonical accepted TEZM dataset\n");
+    printf("                   required by test; --data is train-only\n");
     printf("  --seed N\n");
     printf("  --steps N\n");
     printf("  --arch mlp|transformer (default mlp)\n");
@@ -606,6 +629,8 @@ void ml_cli_print_config(const ml_cli_config* cfg) {
     printf("  mode: %s\n", ml_cli_mode_to_string(cfg->mode));
     printf("  arch: %s\n", ml_cli_arch_to_string(cfg->arch));
     printf("  data_path: %s\n", cfg->data_path != NULL ? cfg->data_path : "(null)");
+    printf("  manifest_path: %s\n",
+           cfg->manifest_path != NULL ? cfg->manifest_path : "(null)");
     printf("  ckpt_path: %s\n", cfg->ckpt_path != NULL ? cfg->ckpt_path : "(null)");
     printf("  prompt: ");
     if (cfg->prompt != NULL) ml_print_escaped_bytes((const uint8_t*)cfg->prompt, strlen(cfg->prompt));

@@ -129,6 +129,14 @@ add_executable(engine_runner
 
 target_link_libraries(engine_runner PRIVATE tepegoz_engine)
 
+add_executable(cli_manifest_workflow engine/tests/cli_manifest_workflow.c)
+target_link_libraries(cli_manifest_workflow PRIVATE tepegoz_engine)
+add_test(NAME cli_manifest_workflow
+         COMMAND cli_manifest_workflow $<TARGET_FILE:engine_runner>)
+set_tests_properties(cli_manifest_workflow PROPERTIES
+        WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
+        LABELS "cli;dataset;workflow;tr11")
+
 # Strict compile settings.
 # Warnings become errors so weak C code is caught before later AI modules depend on it.
 if (MSVC)
@@ -138,6 +146,7 @@ if (MSVC)
     target_compile_definitions(dataset_close_failure PRIVATE _CRT_SECURE_NO_WARNINGS)
     target_compile_definitions(dataset_manifest_tests PRIVATE _CRT_SECURE_NO_WARNINGS)
     target_compile_definitions(dataset_pipeline_tests PRIVATE _CRT_SECURE_NO_WARNINGS)
+    target_compile_definitions(cli_manifest_workflow PRIVATE _CRT_SECURE_NO_WARNINGS)
     target_compile_options(tepegoz_engine PRIVATE /W4 /WX)
     target_compile_options(engine_smoke PRIVATE /W4 /WX)
     target_compile_options(engine_runner PRIVATE /W4 /WX)
@@ -147,6 +156,7 @@ if (MSVC)
     target_compile_options(sha256_tests PRIVATE /W4 /WX)
     target_compile_options(dataset_manifest_tests PRIVATE /W4 /WX)
     target_compile_options(dataset_pipeline_tests PRIVATE /W4 /WX)
+    target_compile_options(cli_manifest_workflow PRIVATE /W4 /WX)
     target_compile_options(transformer_runtime_runner PRIVATE /W4 /WX)
 else()
     target_compile_options(tepegoz_engine PRIVATE -Wall -Wextra -Wpedantic -Werror)
@@ -158,5 +168,6 @@ else()
     target_compile_options(sha256_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
     target_compile_options(dataset_manifest_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
     target_compile_options(dataset_pipeline_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    target_compile_options(cli_manifest_workflow PRIVATE -Wall -Wextra -Wpedantic -Werror)
     target_compile_options(transformer_runtime_runner PRIVATE -Wall -Wextra -Wpedantic -Werror)
 endif()

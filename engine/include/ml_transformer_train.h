@@ -43,6 +43,10 @@ ml_status ml_transformer_train_step(ml_transformer_train_context* context,
 ml_status ml_transformer_eval_loss(ml_transformer_train_context* context,
                                    const ml_cli_config* config,
                                    f32* out_loss);
+/* Evaluate only the manifest-defined TEST partition; no optimizer update. */
+ml_status ml_transformer_test_loss(ml_transformer_train_context* context,
+                                   const ml_cli_config* config,
+                                   f32* out_loss);
 ml_status ml_transformer_train_run(ml_transformer_train_context* context,
                                    const ml_cli_config* config,
                                    f32* out_loss);

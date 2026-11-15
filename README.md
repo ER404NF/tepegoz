@@ -47,6 +47,10 @@ engine_runner train --arch transformer --data corpus.txt --n_layers 2 \
     --steps 1000 --eval_every 100 --save_every 200 --ckpt model.tezt
 engine_runner infer --arch transformer --ckpt model.tezt --prompt "once" \
     --steps 200 --temp 0.8 --topk 20
+
+# An accepted TEZM selects explicit train/validation/test partitions.
+engine_runner train --manifest accepted.tezm --ckpt model.bin --steps 100
+engine_runner test --manifest accepted.tezm --ckpt model.bin
 ```
 
 Run `engine_runner --help` for the full flag list.
@@ -118,8 +122,12 @@ token IDs 0..255 map exactly to arbitrary input bytes, with no reserved special
 or unknown token. Its canonical `TEZK` descriptor codec is implemented and
 tested, and loaded in-memory datasets now carry that identity. Transformer v5
 and MLP full-state v3 checkpoints serialize it, and canonical manifest records
-carry it; CLI preparation does not yet select a manifest, so TR11 remains in
-progress.
+carry it. Training accepts exactly one of legacy `--data` or canonical
+`--manifest`; no fallback occurs between them. Explicit `test` mode requires a
+manifest and existing checkpoint and evaluates only the TEST partition after
+complete dataset/checkpoint identity validation. Training-time evaluation
+remains isolated to VALIDATION. Inference remains corpus-independent and
+validates tokenizer identity from the checkpoint.
 The manifest foundation includes a strict streaming SHA-256 implementation for
 source identity, exact-duplicate detection, and contamination evidence. Binary
 file hashing publishes digest and byte count only after read and close succeed;
@@ -129,9 +137,9 @@ validation, or test assignment. Canonical in-memory audits reject duplicate
 sources, exact duplicates, cross-split contamination, mixed build identities,
 or empty partitions. No production corpus manifest is claimed yet. Dataset
 metadata and sampling also support deterministic integer-weighted train/
-validation/test partitions without cross-boundary windows. Existing training
-checkpoints remain two-way and reject three-way state until a versioned
-persistence migration is implemented. Individual manifest records have a
+validation/test partitions without cross-boundary windows. MLP v3 and TEZT v5
+training checkpoints persist exact split and manifest identity and reject
+incompatible resume. Individual manifest records have a
 portable checksummed `TEZR` v1 encoding. The `TEZM` v1 container source-sorts
 records canonically and binds the complete accepted manifest with SHA-256;
 bounded file save/load now use exclusive same-directory staging, complete
@@ -152,7 +160,6 @@ accepted source is an immutable logical shard: a seeded plan gives independent
 split-local order and identity, and the correctness sampler chooses only
 within-source windows while fully reauthenticating the selected source before
 committing output or RNG state. This avoids a corpus-sized copy but is
-O(selected-source bytes) per sample; training/checkpoint/CLI integration is
-still in progress. Bounded manifest materialization now also carries a
+O(selected-source bytes) per sample. Bounded manifest materialization also carries a
 value-only identity consisting of TEZM/filter versions and the exact canonical
 TEZM SHA-256; legacy raw-file datasets retain an explicit absent identity.

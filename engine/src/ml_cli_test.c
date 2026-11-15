@@ -436,6 +436,51 @@ static ml_status ml_cli_test_mode_and_range_boundaries(void) {
     return ML_STATUS_OK;
 }
 
+static ml_status ml_cli_test_manifest_selection(void) {
+    char* manifest[] = {"runner", "train", "--manifest", "accepted.tezm"};
+    char* both[] = {"runner", "train", "--data", "raw.bin",
+                    "--manifest", "accepted.tezm"};
+    char* duplicate[] = {"runner", "train", "--manifest", "a.tezm",
+                         "--manifest", "b.tezm"};
+    ml_cli_config cfg;
+    if (ml_cli_parse(4, manifest, &cfg) != ML_STATUS_OK ||
+        cfg.data_path != NULL || cfg.manifest_path == NULL ||
+        strcmp(cfg.manifest_path, "accepted.tezm") != 0 ||
+        ml_cli_parse(6, both, &cfg) != ML_STATUS_INVALID_ARGUMENT ||
+        ml_cli_parse(6, duplicate, &cfg) != ML_STATUS_INVALID_ARGUMENT) {
+        return ML_STATUS_ERROR;
+    }
+    return ML_STATUS_OK;
+}
+
+static ml_status ml_cli_test_explicit_test_mode(void) {
+    char* valid[] = {"runner", "test", "--manifest", "accepted.tezm",
+                     "--ckpt", "model.ckpt", "--batch", "2"};
+    char* raw[] = {"runner", "test", "--data", "raw.bin",
+                   "--ckpt", "model.ckpt"};
+    char* missing_checkpoint[] = {"runner", "test", "--manifest",
+                                  "accepted.tezm"};
+    char* missing_manifest[] = {"runner", "test", "--ckpt", "model.ckpt"};
+    ml_cli_config cfg;
+
+    if (ml_cli_parse((int)(sizeof(valid) / sizeof(valid[0])), valid, &cfg) !=
+            ML_STATUS_OK ||
+        cfg.mode != ML_CLI_MODE_TEST || cfg.data_path != NULL ||
+        cfg.manifest_path == NULL || cfg.ckpt_path == NULL || cfg.batch != 2 ||
+        strcmp(ml_cli_mode_to_string(cfg.mode), "test") != 0 ||
+        ml_cli_parse((int)(sizeof(raw) / sizeof(raw[0])), raw, &cfg) !=
+            ML_STATUS_INVALID_ARGUMENT ||
+        ml_cli_parse((int)(sizeof(missing_checkpoint) /
+                           sizeof(missing_checkpoint[0])),
+                     missing_checkpoint, &cfg) != ML_STATUS_INVALID_ARGUMENT ||
+        ml_cli_parse((int)(sizeof(missing_manifest) /
+                           sizeof(missing_manifest[0])),
+                     missing_manifest, &cfg) != ML_STATUS_INVALID_ARGUMENT) {
+        return ML_STATUS_ERROR;
+    }
+    return ML_STATUS_OK;
+}
+
 ml_status ml_run_cli_tests(void) {
     ml_print_test_header("Running ml_cli tests...");
     if (ml_cli_test_mode_and_range_boundaries() != ML_STATUS_OK) {
@@ -455,6 +500,16 @@ ml_status ml_run_cli_tests(void) {
 
     if (ml_cli_test_train_parse() != ML_STATUS_OK) {
         ml_print_test_summary("ml_cli train parse", ML_STATUS_ERROR);
+        return ML_STATUS_ERROR;
+    }
+
+    if (ml_cli_test_manifest_selection() != ML_STATUS_OK) {
+        ml_print_test_summary("ml_cli manifest selection", ML_STATUS_ERROR);
+        return ML_STATUS_ERROR;
+    }
+
+    if (ml_cli_test_explicit_test_mode() != ML_STATUS_OK) {
+        ml_print_test_summary("ml_cli explicit test mode", ML_STATUS_ERROR);
         return ML_STATUS_ERROR;
     }
 

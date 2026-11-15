@@ -7,6 +7,7 @@
 #include <inttypes.h>
 
 #include "ml_console.h"
+#include "ml_dataset_pipeline.h"
 
 #define ML_TRAIN_EVAL_SEED_TAG 0x9E3779B9u
 
@@ -86,6 +87,33 @@ static int checkpoint_file_exists(const char* path) {
     return 1;
 }
 
+static ml_status ml_train_load_dataset(top_dataset* dataset,
+                                       const ml_cli_config* config) {
+    ml_dataset_manifest_record* records = NULL;
+    size_t record_count = 0u;
+    ml_status status;
+    if (dataset == NULL || config == NULL ||
+        ((config->data_path == NULL) == (config->manifest_path == NULL))) {
+        return ML_STATUS_INVALID_ARGUMENT;
+    }
+    if (config->manifest_path == NULL) {
+        status = top_dataset_load_bytes(dataset, config->data_path);
+        if (status == ML_STATUS_OK) {
+            status = top_dataset_split(dataset,
+                                       ML_TRAIN_DEFAULT_TRAIN_FRACTION);
+        }
+        return status;
+    }
+    status = ml_dataset_manifest_load_alloc(config->manifest_path, &records,
+                                            &record_count);
+    if (status == ML_STATUS_OK) {
+        status = ml_dataset_materialize_top_dataset(records, record_count,
+                                                    dataset);
+    }
+    ml_dataset_manifest_records_free(records);
+    return status;
+}
+
 void ml_train_context_set_empty(ml_train_context* tc) {
     if (tc == NULL) {
         return;
@@ -105,6 +133,7 @@ ml_status ml_train_setup(ml_train_context* tc, const ml_cli_config* cfg) {
     int checkpoint_exists;
     void* extension = NULL;
     size_t extension_bytes = 0;
+    ml_status status;
     if (tc == NULL) {
         return ML_STATUS_INVALID_ARGUMENT;
     }
@@ -116,7 +145,8 @@ ml_status ml_train_setup(ml_train_context* tc, const ml_cli_config* cfg) {
 
     ml_train_context_set_empty(tc);
 
-    if (cfg == NULL || cfg->data_path == NULL) {
+    if (cfg == NULL ||
+        ((cfg->data_path == NULL) == (cfg->manifest_path == NULL))) {
         return ML_STATUS_INVALID_ARGUMENT;
     }
 
@@ -126,14 +156,10 @@ ml_status ml_train_setup(ml_train_context* tc, const ml_cli_config* cfg) {
         return ML_STATUS_INVALID_ARGUMENT;
     }
 
-    if (top_dataset_load_bytes(&tc->dataset, cfg->data_path) != ML_STATUS_OK) {
+    status = ml_train_load_dataset(&tc->dataset, cfg);
+    if (status != ML_STATUS_OK) {
         ml_train_context_free(tc);
-        return ML_STATUS_ERROR;
-    }
-
-    if (top_dataset_split(&tc->dataset, ML_TRAIN_DEFAULT_TRAIN_FRACTION) != ML_STATUS_OK) {
-        ml_train_context_free(tc);
-        return ML_STATUS_ERROR;
+        return status;
     }
 
     if (!ml_rng_seed(&tc->train_rng, (uint32_t)cfg->seed) ||
@@ -144,6 +170,10 @@ ml_status ml_train_setup(ml_train_context* tc, const ml_cli_config* cfg) {
 
     checkpoint_exists = checkpoint_file_exists(cfg->ckpt_path);
     if (checkpoint_exists < 0) {
+        ml_train_context_free(tc);
+        return ML_STATUS_IO_ERROR;
+    }
+    if (cfg->mode == ML_CLI_MODE_TEST && !checkpoint_exists) {
         ml_train_context_free(tc);
         return ML_STATUS_IO_ERROR;
     }
@@ -203,12 +233,15 @@ void ml_train_context_free(ml_train_context* tc) {
     tc->completed_steps = 0;
 }
 
-ml_status ml_train_eval_loss(ml_train_context* tc, const ml_cli_config* cfg, f32* out_val_loss) {
+static ml_status ml_train_partition_loss(ml_train_context* tc,
+                                         const ml_cli_config* cfg,
+                                         top_dataset_partition partition,
+                                         f32* out_loss) {
     top_batch_u8 batch;
     ml_model_activations act;
     ml_status status;
 
-    if (tc == NULL || cfg == NULL || out_val_loss == NULL) {
+    if (tc == NULL || cfg == NULL || out_loss == NULL) {
         return ML_STATUS_INVALID_ARGUMENT;
     }
 
@@ -216,7 +249,7 @@ ml_status ml_train_eval_loss(ml_train_context* tc, const ml_cli_config* cfg, f32
         return ML_STATUS_INVALID_ARGUMENT;
     }
 
-    if (!ml_train_output_is_disjoint(tc, cfg, out_val_loss) ||
+    if (!ml_train_output_is_disjoint(tc, cfg, out_loss) ||
         cfg->batch <= 0 || cfg->ctx != tc->model.ctx) {
         return ML_STATUS_INVALID_ARGUMENT;
     }
@@ -231,7 +264,9 @@ ml_status ml_train_eval_loss(ml_train_context* tc, const ml_cli_config* cfg, f32
         return ML_STATUS_ERROR;
     }
 
-    status = top_dataset_sample_batch(&tc->dataset, &tc->eval_rng, 0, &batch);
+    status = top_dataset_sample_batch_from_partition(&tc->dataset,
+                                                     &tc->eval_rng,
+                                                     partition, &batch);
 
     if (status == ML_STATUS_OK) {
         status = ml_model_forward(&tc->model, batch.x, &act);
@@ -242,13 +277,27 @@ ml_status ml_train_eval_loss(ml_train_context* tc, const ml_cli_config* cfg, f32
     }
 
     if (status == ML_STATUS_OK) {
-        status = mat_cross_entropy_loss_from_probs(act.logits, batch.y, (size_t)cfg->batch, out_val_loss);
+        status = mat_cross_entropy_loss_from_probs(act.logits, batch.y,
+                                                   (size_t)cfg->batch,
+                                                   out_loss);
     }
 
     top_batch_free(&batch);
     ml_model_activations_free(&act);
 
     return status;
+}
+
+ml_status ml_train_eval_loss(ml_train_context* tc, const ml_cli_config* cfg,
+                             f32* out_val_loss) {
+    return ml_train_partition_loss(tc, cfg, TOP_DATASET_PARTITION_VALIDATION,
+                                   out_val_loss);
+}
+
+ml_status ml_train_test_loss(ml_train_context* tc, const ml_cli_config* cfg,
+                             f32* out_test_loss) {
+    return ml_train_partition_loss(tc, cfg, TOP_DATASET_PARTITION_TEST,
+                                   out_test_loss);
 }
 
 ml_status ml_train_run(ml_train_context* tc, const ml_cli_config* cfg, f32* out_loss) {
