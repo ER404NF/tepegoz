@@ -30,15 +30,15 @@ Command (MinGW GCC Release build, Windows x86-64):
 ctest --test-dir cmake-build-tr11-shard-release -R ^tokenizer_decision$ -V
 ```
 
-The test uses 100,000 encode/decode iterations. Throughput is a local CPU-time
+The test uses 100,000 encode/decode iterations. Throughput is a local wall-time
 microbenchmark and will vary by compiler and host; token counts and round-trip
 results are deterministic.
 
 | Fixture | Bytes / byte tokens | Pair tokens | Token reduction | Bytes per pair token | Byte encode | Pair encode | Byte decode | Pair decode |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| English reference sentence | 129 | 93 | 27.91% | 1.387097 | 12302.40 MiB/s | 89.80 MiB/s | 1757.49 MiB/s | 1757.49 MiB/s |
-| Multilingual UTF-8 (Italian, Russian, Japanese, Arabic) | 87 | 78 | 10.34% | 1.115385 | 8296.97 MiB/s | 79.02 MiB/s | 1382.83 MiB/s | 1659.39 MiB/s |
-| Every byte value 0..255 | 256 | 253 | 1.17% | 1.011858 | 8138.02 MiB/s | 65.98 MiB/s | 1743.86 MiB/s | 1525.88 MiB/s |
+| English reference sentence | 129 | 93 | 27.91% | 1.387097 | 6794.65 MiB/s | 86.19 MiB/s | 1540.19 MiB/s | 1539.84 MiB/s |
+| Multilingual UTF-8 (Italian, Russian, Japanese, Arabic) | 87 | 78 | 10.34% | 1.115385 | 4571.08 MiB/s | 76.01 MiB/s | 1497.92 MiB/s | 1266.17 MiB/s |
+| Every byte value 0..255 | 256 | 253 | 1.17% | 1.011858 | 10668.62 MiB/s | 69.64 MiB/s | 1542.52 MiB/s | 1028.38 MiB/s |
 
 All three fixtures decoded byte-for-byte. The arbitrary-byte fixture proves
 candidate coverage for every individual byte value; it does not prove every

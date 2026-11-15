@@ -1649,6 +1649,22 @@ CPU/reference scope; Release remains unset.
 - Approval/release at that historical checkpoint: not set. The former TR4-TR9
   sequence has since been absorbed into expanded TR3-A through TR3-I.
 
+The retired labels have no independent status, approval, or dependency role.
+Their exact ownership mapping is:
+
+| Retired label | Scope now owned by |
+| --- | --- |
+| TR4 - transformer workspace/block/model forward | TR3-B, TR3-C, TR3-D |
+| TR5 - complete backward propagation | TR3-E |
+| TR6 - optimizer and training integration | TR3-F |
+| TR7 - checkpoint and deterministic resume | TR3-G |
+| TR8 - autoregressive inference | TR3-H |
+| TR9 - end-to-end acceptance and evidence | TR3-I |
+
+Accordingly, SCALE-0 no longer depends on a nonexistent future "TR9
+profiling" milestone. Its live dependency is verified TR11 plus the explicit
+product/hardware/cost inputs listed in SCALE-0.
+
 ### TR3-B/TR3-C - Workspace lifecycle and one transformer block forward
 
 Objective: prove the smallest complete pre-norm residual block before stacking
@@ -2084,6 +2100,15 @@ slower. The bounded fixtures do not establish model-quality or production-
 corpus gains sufficient to justify vocabulary governance, normalization,
 serialization, and checkpoint migration. The recorded decision is KEEP-BYTE;
 the aggregate TR11 gate and final platform verification remain open.
+
+Twentieth verified bounded step: `tr11_gate` executes the preserved TR0-TR10
+aggregate plus the focused tokenizer, tokenizer-decision, SHA-256, manifest,
+policy/reconciliation/sharding, and real CLI workflow executables. Every line
+is derived from the child process result; the gate cannot print
+`TR11 FINAL RESULT: PASS` after any component failure. Fresh strict-warning
+Debug and Release suites pass 15/15 locally, and a fresh MinGW UBSan trap-mode
+suite also passes 15/15. Local ASan/LSan runtimes are unavailable; hosted Linux
+sanitizer evidence remains required before verification is complete.
 
 Decision gate:
 

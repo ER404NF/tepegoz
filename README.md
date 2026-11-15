@@ -20,10 +20,12 @@ both the preserved MLP and a decoder-only causal transformer v1:
 - A training loop with periodic validation-loss reporting and checkpointing
 - Autoregressive text generation from a saved checkpoint
 
-Verify this by running `engine_smoke`, which runs the full test suite and
-prints milestone completion gates MS1 through MS7 plus TR1, TR3 and TR10. TR10
-is owner-approved as of 2026-11-13; Release remains unset and TR11 is the next
-dependency-eligible milestone. See
+Run `engine_smoke` for the preserved MS1 through MS7, TR1, TR3, and TR10
+baseline. Run the registered `tr11_gate` CTest for the real aggregate TR11
+result; it executes the baseline and all focused TR11 targets and prints
+`TR11 FINAL RESULT: PASS` only when every component succeeds. TR10 is
+owner-approved as of 2026-11-13; Release remains unset and TR11 is in final
+verification. See
 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for design details and the
 reasoning behind specific choices (numeric layer scope, checkpoint format,
 short-prompt policy, and so on). See [`docs/ROADMAP.md`](docs/ROADMAP.md) for

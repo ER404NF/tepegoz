@@ -2304,6 +2304,20 @@ of a learned tokenizer. Byte v1 remains the only supported tokenizer. Exact
 fixtures, local throughput evidence, limitations, and reconsideration criteria
 are recorded in `TR11_TOKENIZER_DECISION_2026-11-15.md`.
 
+## TR11 aggregate evidence gate
+
+`tr11_gate` is an executable aggregator rather than a documentation-only
+status printer. CMake passes it the built baseline and focused-test executable
+paths. It runs each target, passes the real runner path into the CLI workflow,
+records each exit status independently, and prints the final PASS only when all
+statuses are successful. Paths are length-bounded and quoted for POSIX shells
+and Windows `cmd.exe`; malformed or missing inputs fail closed.
+
+This intentionally duplicates work already registered as individual CTests.
+The individual entries preserve focused failure diagnostics, while the
+aggregate provides one milestone-specific acceptance result. Neither replaces
+the supported-platform CI matrix or owner approval.
+
 ## Milestone gates
 
 `ml_milestone_gate.c` prints a PASS/FAIL report per milestone. Each gate

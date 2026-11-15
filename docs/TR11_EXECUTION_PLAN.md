@@ -218,7 +218,7 @@ suite pass. Hosted evidence must reference the final commit, not the baseline.
 | Exact reconciliation | COMPLETE - policy/source/split/reason/shard totals | PASS | fresh Debug and Release 12/12 PASS | NOT RUN |
 | Training/checkpoint/CLI integration | COMPLETE - manifest load, MLP v3, transformer TEZT v5, explicit held-out test mode | PASS including real MLP/transformer runner workflow and negative cases | fresh Debug and Release 13/13 PASS | NOT RUN |
 | Tokenizer comparison decision | COMPLETE - KEEP-BYTE | PASS: fixed English, multilingual UTF-8, all-byte roundtrip/count/throughput evidence | fresh Debug and Release 14/14 PASS | NOT RUN |
-| TR11 aggregate gate | NOT STARTED | NOT RUN | NOT RUN | NOT RUN |
+| TR11 aggregate gate | COMPLETE | PASS with derived component statuses and required final line | fresh Debug, Release, and UBSan trap-mode 15/15 PASS | NOT RUN |
 
 ## Exit checklist
 
@@ -238,10 +238,11 @@ suite pass. Hosted evidence must reference the final commit, not the baseline.
 - [x] Checkpoint split and dataset identities are versioned and migration-safe.
 - [x] Byte-versus-subword measurements and the KEEP-BYTE or migration decision
       are recorded with limitations.
-- [ ] Fresh warning-clean Debug and Release builds and complete CTest pass.
-- [ ] ASan, LSan, and UBSan evidence passes where locally available.
+- [x] Fresh warning-clean Debug and Release builds and complete CTest pass.
+- [x] Locally available UBSan trap-mode evidence passes; ASan/LSan runtimes are
+      unavailable in bundled MinGW and remain covered by the pending hosted job.
 - [ ] Final hosted matrix passes every supported job at the final commit.
-- [ ] The real aggregate output contains `TR11 FINAL RESULT: PASS`.
+- [x] The real aggregate output contains `TR11 FINAL RESULT: PASS`.
 - [ ] ROADMAP, ARCHITECTURE, README, headers, and this ledger agree.
 - [ ] TR11 Implementation and Verification are COMPLETE; Approval and Release
       remain UNSET.

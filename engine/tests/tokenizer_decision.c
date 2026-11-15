@@ -2,9 +2,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 
 #include "ml_status.h"
+#include "ml_timer.h"
 #include "ml_tokenizer.h"
 
 #define TR11_PAIR_CANDIDATE_VERSION 1u
@@ -90,11 +90,6 @@ static int tr11_pair_decode(const uint32_t* input, size_t input_count,
     return 1;
 }
 
-static double elapsed_seconds(clock_t start, clock_t end) {
-    const clock_t ticks = end - start;
-    return ticks > 0 ? (double)ticks / (double)CLOCKS_PER_SEC : 0.0;
-}
-
 static int run_fixture(const char* name, const uint8_t* bytes, size_t byte_count,
                        double* byte_encode_mib, double* pair_encode_mib,
                        double* byte_decode_mib, double* pair_decode_mib) {
@@ -107,8 +102,7 @@ static int run_fixture(const char* name, const uint8_t* bytes, size_t byte_count
     size_t decoded_count = 0u;
     size_t i;
     volatile uint32_t checksum = 0u;
-    clock_t start;
-    clock_t end;
+    ml_timer timer;
     double seconds;
     int ok = 0;
     const char* stage = "allocation and roundtrip";
@@ -128,7 +122,8 @@ static int run_fixture(const char* name, const uint8_t* bytes, size_t byte_count
         memcmp(decoded, bytes, byte_count) != 0) goto done;
 
     stage = "byte encode throughput";
-    start = clock();
+    ml_timer_reset(&timer);
+    if (!ml_timer_start(&timer)) goto done;
     for (i = 0u; i < TR11_BENCHMARK_ITERATIONS; ++i) {
         if (ml_tokenizer_encode(&tokenizer, bytes, byte_count, byte_tokens,
                                 byte_count, &byte_token_count) != ML_STATUS_OK) {
@@ -136,49 +131,48 @@ static int run_fixture(const char* name, const uint8_t* bytes, size_t byte_count
         }
         checksum ^= byte_tokens[i % byte_token_count];
     }
-    end = clock();
-    seconds = elapsed_seconds(start, end);
-    if (seconds == 0.0) goto done;
+    if (!ml_timer_stop(&timer) ||
+        !ml_timer_elapsed_seconds(&timer, &seconds) || seconds <= 0.0) goto done;
     *byte_encode_mib = ((double)byte_count * TR11_BENCHMARK_ITERATIONS /
                         (1024.0 * 1024.0)) / seconds;
 
     stage = "pair encode throughput";
-    start = clock();
+    ml_timer_reset(&timer);
+    if (!ml_timer_start(&timer)) goto done;
     for (i = 0u; i < TR11_BENCHMARK_ITERATIONS; ++i) {
         if (!tr11_pair_encode(bytes, byte_count, pair_tokens, byte_count,
                               &pair_token_count)) goto done;
         checksum ^= pair_tokens[i % pair_token_count];
     }
-    end = clock();
-    seconds = elapsed_seconds(start, end);
-    if (seconds == 0.0) goto done;
+    if (!ml_timer_stop(&timer) ||
+        !ml_timer_elapsed_seconds(&timer, &seconds) || seconds <= 0.0) goto done;
     *pair_encode_mib = ((double)byte_count * TR11_BENCHMARK_ITERATIONS /
                         (1024.0 * 1024.0)) / seconds;
 
     stage = "byte decode throughput";
-    start = clock();
+    ml_timer_reset(&timer);
+    if (!ml_timer_start(&timer)) goto done;
     for (i = 0u; i < TR11_BENCHMARK_ITERATIONS; ++i) {
         if (ml_tokenizer_decode(&tokenizer, byte_tokens, byte_token_count,
                                 decoded, byte_count, &decoded_count) !=
             ML_STATUS_OK) goto done;
         checksum ^= decoded[i % decoded_count];
     }
-    end = clock();
-    seconds = elapsed_seconds(start, end);
-    if (seconds == 0.0) goto done;
+    if (!ml_timer_stop(&timer) ||
+        !ml_timer_elapsed_seconds(&timer, &seconds) || seconds <= 0.0) goto done;
     *byte_decode_mib = ((double)byte_count * TR11_BENCHMARK_ITERATIONS /
                         (1024.0 * 1024.0)) / seconds;
 
     stage = "pair decode throughput";
-    start = clock();
+    ml_timer_reset(&timer);
+    if (!ml_timer_start(&timer)) goto done;
     for (i = 0u; i < TR11_BENCHMARK_ITERATIONS; ++i) {
         if (!tr11_pair_decode(pair_tokens, pair_token_count, decoded,
                               byte_count, &decoded_count)) goto done;
         checksum ^= decoded[i % decoded_count];
     }
-    end = clock();
-    seconds = elapsed_seconds(start, end);
-    if (seconds == 0.0) goto done;
+    if (!ml_timer_stop(&timer) ||
+        !ml_timer_elapsed_seconds(&timer, &seconds) || seconds <= 0.0) goto done;
     *pair_decode_mib = ((double)byte_count * TR11_BENCHMARK_ITERATIONS /
                         (1024.0 * 1024.0)) / seconds;
 
