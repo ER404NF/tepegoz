@@ -2069,14 +2069,16 @@ accepts both migrations because those formats could only have represented the
 byte vocabulary. The pre-existing dataset hash is unchanged, avoiding an
 ambiguous silent reinterpretation.
 
-The platform-native MLP full-state extension is now version 2. It appends the
-same canonical 40-byte descriptor to the zero-initialized v1 header before any
-Adam moment buffers. Extension v1 migrates explicitly as byte tokenizer. Restore
-validates descriptor identity, complete length, all metadata, and every Adam
-value before copying any moment or changing progress/RNG state. This closes the
-previous partial-mutation defect in which an invalid late Adam value could be
-detected only after earlier buffers had already been overwritten. The outer
-model-checkpoint CRC continues to protect the complete extension.
+The platform-native MLP full-state extension is now version 3. It retains the
+v2 canonical tokenizer descriptor and adds exact validation/test sizes plus
+the value-only dataset identity before any Adam moment buffers. Extensions v1
+and v2 migrate only when the live dataset is the legacy two-way raw form with
+an absent identity; they cannot silently acquire a test split or manifest.
+Restore validates tokenizer, all split sizes, dataset identity, complete
+length, all metadata, and every Adam value before copying any moment or
+changing progress/RNG state. This retains the earlier fix for partial mutation
+when a late Adam value is invalid. The outer model-checkpoint CRC continues to
+protect the complete extension.
 
 Dataset source identity uses SHA-256 rather than the checkpoint CRCs. CRC32 and
 CRC32C remain appropriate accidental-corruption checks for their existing

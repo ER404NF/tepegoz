@@ -1255,7 +1255,7 @@ static ml_status train_test_checkpoint_rejects_invalid_tokenizer(void) {
     tc.dataset.test_n = 1u;
     if (!top_dataset_is_valid(&tc.dataset) ||
         ml_train_save_checkpoint(&tc, &cfg, checkpoint_path) !=
-            ML_STATUS_INVALID_ARGUMENT) goto cleanup;
+            ML_STATUS_OK) goto cleanup;
     tc.dataset.train_n += tc.dataset.test_n;
     tc.dataset.test_n = 0u;
     tc.dataset.tokenizer.kind = ML_TOKENIZER_KIND_EMPTY;
@@ -1274,6 +1274,102 @@ cleanup:
     return status;
 }
 
+static ml_status train_test_checkpoint_dataset_identity(void) {
+    const char* data_path = "ml_train_dataset_identity_data.txt";
+    const char* checkpoint_path = "ml_train_dataset_identity.bin";
+    const unsigned char data[] = "abcdefghijklmnopqrstuvwxyz0123456789";
+    ml_cli_config cfg;
+    ml_train_context tc;
+    ml_model loaded_model;
+    void* extension = NULL;
+    size_t extension_bytes = 0u;
+    size_t saved_train_n;
+    size_t saved_test_n;
+    ml_rng checkpoint_train_rng;
+    ml_rng checkpoint_eval_rng;
+    ml_rng failed_train_rng;
+    ml_rng failed_eval_rng;
+    uint32_t discarded;
+    ml_status status = ML_STATUS_ERROR;
+
+    ml_train_context_set_empty(&tc);
+    ml_model_set_empty(&loaded_model);
+    (void)remove(checkpoint_path);
+    if (write_test_file(data_path, data, sizeof(data)) != ML_STATUS_OK) {
+        return ML_STATUS_ERROR;
+    }
+    make_default_cfg(&cfg, data_path);
+    cfg.ckpt_path = checkpoint_path;
+    cfg.optimizer = ML_CLI_OPTIMIZER_SGD;
+    if (ml_train_setup(&tc, &cfg) != ML_STATUS_OK) goto cleanup;
+    --tc.dataset.train_n;
+    tc.dataset.test_n = 1u;
+    tc.dataset.identity.version = TOP_DATASET_IDENTITY_VERSION;
+    tc.dataset.identity.kind = TOP_DATASET_IDENTITY_KIND_MANIFEST;
+    tc.dataset.identity.manifest_format_version = 1u;
+    tc.dataset.identity.filter_version = 1u;
+    memset(tc.dataset.identity.digest, 0x5a,
+           sizeof(tc.dataset.identity.digest));
+    tc.completed_steps = 7u;
+    saved_train_n = tc.dataset.train_n;
+    saved_test_n = tc.dataset.test_n;
+    checkpoint_train_rng = tc.train_rng;
+    checkpoint_eval_rng = tc.eval_rng;
+    if (!top_dataset_is_valid(&tc.dataset) ||
+        ml_train_save_checkpoint(&tc, &cfg, checkpoint_path) != ML_STATUS_OK ||
+        ml_model_load_checkpoint_extended(&loaded_model, checkpoint_path,
+                                          &extension, &extension_bytes) !=
+            ML_STATUS_OK) {
+        goto cleanup;
+    }
+
+    tc.dataset.identity.digest[0] ^= 1u;
+    tc.completed_steps = 99u;
+    if (!ml_rng_next_u32(&tc.train_rng, &discarded) ||
+        !ml_rng_next_u32(&tc.eval_rng, &discarded)) {
+        goto cleanup;
+    }
+    failed_train_rng = tc.train_rng;
+    failed_eval_rng = tc.eval_rng;
+    if (ml_train_restore_checkpoint(&tc, &cfg, extension, extension_bytes) !=
+            ML_STATUS_INVALID_ARGUMENT ||
+        tc.completed_steps != 99u ||
+        memcmp(&tc.train_rng, &failed_train_rng,
+               sizeof(failed_train_rng)) != 0 ||
+        memcmp(&tc.eval_rng, &failed_eval_rng, sizeof(failed_eval_rng)) != 0) {
+        goto cleanup;
+    }
+    tc.dataset.identity.digest[0] ^= 1u;
+    tc.dataset.train_n += tc.dataset.test_n;
+    tc.dataset.test_n = 0u;
+    if (!top_dataset_is_valid(&tc.dataset) ||
+        ml_train_restore_checkpoint(&tc, &cfg, extension, extension_bytes) !=
+            ML_STATUS_INVALID_ARGUMENT ||
+        tc.completed_steps != 99u) {
+        goto cleanup;
+    }
+    tc.dataset.train_n = saved_train_n;
+    tc.dataset.test_n = saved_test_n;
+    if (ml_train_restore_checkpoint(&tc, &cfg, extension, extension_bytes) !=
+            ML_STATUS_OK ||
+        tc.completed_steps != 7u ||
+        memcmp(&tc.train_rng, &checkpoint_train_rng,
+               sizeof(checkpoint_train_rng)) != 0 ||
+        memcmp(&tc.eval_rng, &checkpoint_eval_rng,
+               sizeof(checkpoint_eval_rng)) != 0) {
+        goto cleanup;
+    }
+    status = ML_STATUS_OK;
+
+cleanup:
+    free(extension);
+    ml_model_free(&loaded_model);
+    ml_train_context_free(&tc);
+    (void)remove(data_path);
+    (void)remove(checkpoint_path);
+    return status;
+}
+
 static ml_status train_test_checkpoint_tokenizer_migration(void) {
     const char* data_path = "ml_train_tokenizer_migration_data.txt";
     const char* checkpoint_path = "ml_train_tokenizer_migration.bin";
@@ -1284,9 +1380,12 @@ static ml_status train_test_checkpoint_tokenizer_migration(void) {
     void* extension = NULL;
     size_t extension_bytes = 0u;
     unsigned char* legacy = NULL;
+    unsigned char* legacy_v2 = NULL;
     unsigned char* corrupt = NULL;
     size_t legacy_bytes;
+    size_t legacy_v2_bytes;
     uint32_t legacy_version = 1u;
+    uint32_t legacy_v2_version = 2u;
     ml_rng saved_train;
     ml_rng saved_eval;
     uint32_t discarded;
@@ -1312,16 +1411,32 @@ static ml_status train_test_checkpoint_tokenizer_migration(void) {
         goto cleanup;
     }
 
-    legacy_bytes = extension_bytes - ML_TOKENIZER_SERIALIZED_SIZE;
+    legacy_bytes = extension_bytes - ML_TOKENIZER_SERIALIZED_SIZE -
+                   2u * sizeof(uint64_t) - sizeof(top_dataset_identity);
+    legacy_v2_bytes = legacy_bytes + ML_TOKENIZER_SERIALIZED_SIZE;
     legacy = (unsigned char*)malloc(legacy_bytes);
+    legacy_v2 = (unsigned char*)malloc(legacy_v2_bytes);
     corrupt = (unsigned char*)malloc(extension_bytes);
-    if (legacy == NULL || corrupt == NULL) goto cleanup;
+    if (legacy == NULL || legacy_v2 == NULL || corrupt == NULL) goto cleanup;
     memcpy(legacy, extension, legacy_bytes);
     memcpy(legacy + sizeof(uint32_t), &legacy_version, sizeof(legacy_version));
+    memcpy(legacy_v2, extension, legacy_v2_bytes);
+    memcpy(legacy_v2 + sizeof(uint32_t), &legacy_v2_version,
+           sizeof(legacy_v2_version));
     tc.completed_steps = 99u;
     if (!ml_rng_next_u32(&tc.train_rng, &discarded) ||
         !ml_rng_next_u32(&tc.eval_rng, &discarded) ||
         ml_train_restore_checkpoint(&tc, &cfg, legacy, legacy_bytes) != ML_STATUS_OK ||
+        tc.completed_steps != 7u ||
+        memcmp(&tc.train_rng, &saved_train, sizeof(saved_train)) != 0 ||
+        memcmp(&tc.eval_rng, &saved_eval, sizeof(saved_eval)) != 0) {
+        goto cleanup;
+    }
+    tc.completed_steps = 99u;
+    if (!ml_rng_next_u32(&tc.train_rng, &discarded) ||
+        !ml_rng_next_u32(&tc.eval_rng, &discarded) ||
+        ml_train_restore_checkpoint(&tc, &cfg, legacy_v2,
+                                    legacy_v2_bytes) != ML_STATUS_OK ||
         tc.completed_steps != 7u ||
         memcmp(&tc.train_rng, &saved_train, sizeof(saved_train)) != 0 ||
         memcmp(&tc.eval_rng, &saved_eval, sizeof(saved_eval)) != 0) {
@@ -1344,6 +1459,7 @@ static ml_status train_test_checkpoint_tokenizer_migration(void) {
 
 cleanup:
     free(corrupt);
+    free(legacy_v2);
     free(legacy);
     free(extension);
     ml_model_free(&loaded_model);
@@ -1468,6 +1584,10 @@ ml_status ml_run_train_tests(void) {
     }
     if (train_test_checkpoint_rejects_invalid_tokenizer() != ML_STATUS_OK) {
         ml_print_test_summary("ml_train invalid tokenizer checkpoint", ML_STATUS_ERROR);
+        return ML_STATUS_ERROR;
+    }
+    if (train_test_checkpoint_dataset_identity() != ML_STATUS_OK) {
+        ml_print_test_summary("ml_train dataset identity checkpoint", ML_STATUS_ERROR);
         return ML_STATUS_ERROR;
     }
     if (train_test_checkpoint_tokenizer_migration() != ML_STATUS_OK) {

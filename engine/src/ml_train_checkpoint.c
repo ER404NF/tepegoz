@@ -35,13 +35,24 @@ typedef struct {
     uint8_t tokenizer[ML_TOKENIZER_SERIALIZED_SIZE];
 } train_checkpoint_header_v2;
 
+typedef struct {
+    train_checkpoint_header_v2 base;
+    uint64_t validation_n;
+    uint64_t test_n;
+    top_dataset_identity dataset_identity;
+} train_checkpoint_header_v3;
+
 _Static_assert(sizeof(train_checkpoint_header_v2) ==
                    sizeof(train_checkpoint_header_v1) +
                        ML_TOKENIZER_SERIALIZED_SIZE,
                "MLP checkpoint v2 header must not contain trailing padding");
+_Static_assert(sizeof(train_checkpoint_header_v3) ==
+                   sizeof(train_checkpoint_header_v2) +
+                       2u * sizeof(uint64_t) + sizeof(top_dataset_identity),
+               "MLP checkpoint v3 header must not contain trailing padding");
 
 #define TRAIN_STATE_MAGIC 0x54524E32u
-#define TRAIN_STATE_VERSION 2u
+#define TRAIN_STATE_VERSION 3u
 
 static int train_tokenizers_equal(const ml_tokenizer* a,
                                   const ml_tokenizer* b) {
@@ -102,7 +113,7 @@ static void capture_header(train_checkpoint_header_v1* h,
 }
 
 ml_status ml_train_save_checkpoint(const ml_train_context* tc, const ml_cli_config* cfg, const char* path) {
-    train_checkpoint_header_v2 h;
+    train_checkpoint_header_v3 h;
     f32* arrays[10];
     size_t counts[10];
     size_t bytes = 0;
@@ -113,7 +124,6 @@ ml_status ml_train_save_checkpoint(const ml_train_context* tc, const ml_cli_conf
     size_t tokenizer_size = 0u;
     if (tc == NULL || cfg == NULL || path == NULL || !ml_model_is_valid(&tc->model) ||
         !top_dataset_is_valid(&tc->dataset) || tc->dataset.tokens == NULL ||
-        tc->dataset.test_n != 0u ||
         tc->train_rng.is_seeded != 1 || tc->eval_rng.is_seeded != 1 ||
         !tc->train_rng.state || !tc->train_rng.initial_seed || !tc->eval_rng.state || !tc->eval_rng.initial_seed ||
         ml_cli_validate_training_numeric(cfg) != ML_STATUS_OK) return ML_STATUS_INVALID_ARGUMENT;
@@ -129,12 +139,15 @@ ml_status ml_train_save_checkpoint(const ml_train_context* tc, const ml_cli_conf
     }
     if (bytes > (size_t)ML_CKPT_MAX_BYTES - sizeof(h)) return ML_STATUS_INVALID_ARGUMENT;
     memset(&h, 0, sizeof(h));
-    capture_header(&h.base, tc, cfg, TRAIN_STATE_VERSION);
-    if (ml_tokenizer_serialize(&tc->dataset.tokenizer, h.tokenizer,
-                               sizeof(h.tokenizer), &tokenizer_size) != ML_STATUS_OK ||
-        tokenizer_size != sizeof(h.tokenizer)) {
+    capture_header(&h.base.base, tc, cfg, TRAIN_STATE_VERSION);
+    if (ml_tokenizer_serialize(&tc->dataset.tokenizer, h.base.tokenizer,
+                               sizeof(h.base.tokenizer), &tokenizer_size) != ML_STATUS_OK ||
+        tokenizer_size != sizeof(h.base.tokenizer)) {
         return ML_STATUS_INVALID_STATE;
     }
+    h.validation_n = (uint64_t)tc->dataset.val_n;
+    h.test_n = (uint64_t)tc->dataset.test_n;
+    h.dataset_identity = tc->dataset.identity;
     payload = (unsigned char*)malloc(sizeof(h) + bytes);
     if (payload == NULL) return ML_STATUS_ERROR;
     memcpy(payload, &h, sizeof(h));
@@ -153,7 +166,11 @@ ml_status ml_train_restore_checkpoint(ml_train_context* tc, const ml_cli_config*
     train_checkpoint_header_v1 h;
     train_checkpoint_header_v1 expected;
     train_checkpoint_header_v2 h_v2;
+    train_checkpoint_header_v3 h_v3;
     ml_tokenizer checkpoint_tokenizer;
+    top_dataset_identity checkpoint_identity;
+    uint64_t checkpoint_validation_n;
+    uint64_t checkpoint_test_n;
     f32* arrays[10];
     size_t counts[10];
     size_t bytes = 0;
@@ -162,8 +179,8 @@ ml_status ml_train_restore_checkpoint(ml_train_context* tc, const ml_cli_config*
     if (tc == NULL || cfg == NULL || extension == NULL ||
         extension_bytes < sizeof(uint32_t) * 2u ||
         !ml_model_is_valid(&tc->model) || !top_dataset_is_valid(&tc->dataset) ||
-        tc->dataset.test_n != 0u ||
         tc->dataset.tokens == NULL) return ML_STATUS_INVALID_ARGUMENT;
+    top_dataset_identity_set_empty(&checkpoint_identity);
     memset(&h, 0, sizeof(h));
     memcpy(&h, extension,
            extension_bytes < sizeof(h) ? extension_bytes : sizeof(h));
@@ -175,7 +192,9 @@ ml_status ml_train_restore_checkpoint(ml_train_context* tc, const ml_cli_config*
         }
         memcpy(&h, extension, sizeof(h));
         offset = sizeof(h);
-    } else if (h.version == TRAIN_STATE_VERSION) {
+        checkpoint_validation_n = h.dataset_n - h.train_n;
+        checkpoint_test_n = 0u;
+    } else if (h.version == 2u) {
         if (extension_bytes < sizeof(h_v2)) return ML_STATUS_INVALID_ARGUMENT;
         memcpy(&h_v2, extension, sizeof(h_v2));
         h = h_v2.base;
@@ -184,10 +203,31 @@ ml_status ml_train_restore_checkpoint(ml_train_context* tc, const ml_cli_config*
             return ML_STATUS_INVALID_ARGUMENT;
         }
         offset = sizeof(h_v2);
+        checkpoint_validation_n = h.dataset_n - h.train_n;
+        checkpoint_test_n = 0u;
+    } else if (h.version == TRAIN_STATE_VERSION) {
+        if (extension_bytes < sizeof(h_v3)) return ML_STATUS_INVALID_ARGUMENT;
+        memcpy(&h_v3, extension, sizeof(h_v3));
+        h = h_v3.base.base;
+        if (ml_tokenizer_deserialize(&checkpoint_tokenizer,
+                                     h_v3.base.tokenizer,
+                                     sizeof(h_v3.base.tokenizer)) !=
+                ML_STATUS_OK ||
+            !top_dataset_identity_is_valid(&h_v3.dataset_identity)) {
+            return ML_STATUS_INVALID_ARGUMENT;
+        }
+        checkpoint_validation_n = h_v3.validation_n;
+        checkpoint_test_n = h_v3.test_n;
+        checkpoint_identity = h_v3.dataset_identity;
+        offset = sizeof(h_v3);
     } else {
         return ML_STATUS_INVALID_ARGUMENT;
     }
-    if (!train_tokenizers_equal(&checkpoint_tokenizer, &tc->dataset.tokenizer)) {
+    if (!train_tokenizers_equal(&checkpoint_tokenizer, &tc->dataset.tokenizer) ||
+        checkpoint_validation_n != (uint64_t)tc->dataset.val_n ||
+        checkpoint_test_n != (uint64_t)tc->dataset.test_n ||
+        !top_dataset_identity_equal(&checkpoint_identity,
+                                    &tc->dataset.identity)) {
         return ML_STATUS_INVALID_ARGUMENT;
     }
     capture_header(&expected, tc, cfg, h.version);

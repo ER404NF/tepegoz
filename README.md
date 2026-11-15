@@ -115,7 +115,7 @@ TR11 work preserves the existing byte behavior as explicit tokenizer v1:
 token IDs 0..255 map exactly to arbitrary input bytes, with no reserved special
 or unknown token. Its canonical `TEZK` descriptor codec is implemented and
 tested, and loaded in-memory datasets now carry that identity. Transformer v4
-and MLP full-state v2 checkpoints serialize it, and canonical manifest records
+and MLP full-state v3 checkpoints serialize it, and canonical manifest records
 carry it; CLI preparation does not yet select a manifest, so TR11 remains in
 progress.
 The manifest foundation includes a strict streaming SHA-256 implementation for

@@ -39,8 +39,9 @@ typedef struct {
  * Full-state checkpoint helpers. Restore requires an already-valid context
  * with model/Adam allocation matching cfg. It validates the complete extension
  * before mutation; every failure leaves model, optimizer, RNGs, and progress
- * unchanged. Extension v1 migrates as the canonical byte tokenizer; new saves
- * write v2 with an explicit tokenizer descriptor.
+ * unchanged. Extensions v1/v2 migrate only for legacy two-way raw datasets.
+ * New saves write v3 with tokenizer, exact split sizes, and optional manifest
+ * identity; resume requires all of them to match.
  */
 ml_status ml_train_save_checkpoint(const ml_train_context* tc, const ml_cli_config* cfg, const char* path);
 ml_status ml_train_restore_checkpoint(ml_train_context* tc, const ml_cli_config* cfg,

@@ -2039,6 +2039,17 @@ tests cover exact digest equivalence, invalid-manifest output preservation,
 materialized identity, and prior-dataset preservation. Checkpoint persistence
 and resume enforcement remain open.
 
+Sixteenth verified bounded step: the platform-native MLP full-state extension
+is now v3. New saves persist the tokenizer, exact validation/test sizes, and
+the complete optional dataset identity before optimizer state. Resume compares
+those fields before any optimizer, RNG, or progress mutation. Legacy v1/v2
+extensions migrate only for two-way raw datasets with absent identity; they do
+not silently acquire manifest or test-split semantics. Focused coverage proves
+three-way save/restore, identity and split mismatch preservation, exact RNG/
+progress restoration, both legacy migrations, malformed tokenizer rejection,
+and late-Adam corruption preservation. Transformer checkpoint migration and
+CLI manifest selection remain open.
+
 Decision gate:
 
 - Compare byte-level tokens with a versioned subword tokenizer using compression
