@@ -17,8 +17,8 @@ verified user-facing behavior.
   jobs passed at the starting commit.
 - TR0-TR3: complete; TR3 owner-approved for its documented CPU/reference scope.
 - TR10: complete and owner-approved; Release remains unset.
-- TR11: Implementation and Verification complete; READY FOR REVIEW; Approval
-  and Release remain unset.
+- TR11: Implementation complete; independent-review Verification IN PROGRESS
+  pending fresh hosted evidence; Approval and Release remain unset.
 - SCALE-0 and SC1-SC4: not authorized by this plan.
 
 The starting implementation includes the canonical byte tokenizer and its TEZK
@@ -64,6 +64,14 @@ Option 3 is selected, matching the established checkpoint durability contract.
 POSIX additionally syncs the containing directory after replacement. Windows
 uses write-through replacement. This is a software ordering guarantee, not
 physical power-loss certification.
+
+Independent review made the publication boundary explicit: successful atomic
+replacement is the commit point. Pre-commit failure preserves the prior
+destination and removes the owned temporary file. After replacement, the API
+returns publication success even if a POSIX parent-directory sync or close
+reports uncertainty, because returning an ordinary failure would falsely imply
+that the old destination remained. Publication success is not physical
+power-loss certification.
 
 Load uses a bounded exact-size buffer and the existing transactional TEZM
 decoder. The manifest file is metadata, not corpus storage. The file and record
@@ -219,7 +227,15 @@ suite pass. Hosted evidence must reference the final commit, not the baseline.
 | Exact reconciliation | COMPLETE - policy/source/split/reason/shard totals | PASS | fresh Debug and Release PASS | final run 43680505640 PASS |
 | Training/checkpoint/CLI integration | COMPLETE - manifest load, MLP v3, transformer TEZT v5, explicit held-out test mode | PASS including real MLP/transformer runner workflow and negative cases | fresh Debug and Release PASS | final run 43680505640 PASS |
 | Tokenizer comparison decision | COMPLETE - KEEP-BYTE | PASS: fixed English, multilingual UTF-8, all-byte roundtrip/count/throughput evidence | fresh Debug and Release PASS | final run 43680505640 PASS |
-| TR11 aggregate gate | COMPLETE | PASS with derived component statuses and required final line | fresh Debug, Release, and UBSan trap-mode 15/15 PASS | final run 43680505640: 10/10 PASS |
+| TR11 aggregate gate and review closure | COMPLETE | PASS with direct-process negative coverage and required final line | fresh Debug, Release, and UBSan trap-mode 19/19 PASS | fresh repair-commit matrix pending |
+
+Independent-review closure is locally complete: manifest audit, decode,
+serialization ordering, and identity now share a checked deterministic O(n log
+n) merge index; publication commit-point faults are covered before/after
+replacement and at POSIX directory sync/close; aggregate and CLI child
+execution use no shell. Fresh strict-warning Debug, Release, and UBSan
+trap-mode suites pass 19/19. Hosted verification for the repair commit is
+pending, so TR11 Verification remains IN PROGRESS until that matrix is green.
 
 ## Exit checklist
 
@@ -245,6 +261,7 @@ suite pass. Hosted evidence must reference the final commit, not the baseline.
 - [x] Final hosted matrix passes every supported job at the verified implementation commit.
 - [x] The real aggregate output contains `TR11 FINAL RESULT: PASS`.
 - [x] ROADMAP, ARCHITECTURE, README, headers, and this ledger agree.
-- [x] TR11 Implementation and Verification are COMPLETE; Approval and Release
-      remain UNSET.
+- [x] TR11 Implementation is COMPLETE; Approval and Release remain UNSET.
+- [ ] Independent-review Verification awaits a fresh green hosted matrix for
+      the repair commit; local Debug, Release, and UBSan are 19/19 PASS.
 

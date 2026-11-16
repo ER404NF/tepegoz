@@ -1,12 +1,10 @@
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 
 #include "ml_dataset_manifest.h"
 #include "ml_status.h"
+#include "ml_test_process.h"
 #include "ml_tokenizer.h"
-
-#define CLI_WORKFLOW_COMMAND_MAX 4096u
 
 static int write_source(const char* path, const char* text) {
     FILE* file = fopen(path, "wb");
@@ -66,15 +64,13 @@ static int build_manifest(const char* path,
     return ml_dataset_manifest_save_file(path, records, 3u) == ML_STATUS_OK;
 }
 
-static int run_command(const char* executable, const char* arguments,
+static int run_command(const char* executable,
+                       const char* const* arguments,
+                       size_t argument_count,
                        int expect_success) {
-    char command[CLI_WORKFLOW_COMMAND_MAX];
-    const int length = snprintf(command, sizeof(command), "\"%s\" %s",
-                                executable, arguments);
-    int result;
-    if (length < 0 || (size_t)length >= sizeof(command)) return 0;
-    result = system(command);
-    return expect_success ? result == 0 : result != 0;
+    const int succeeded =
+        ml_test_process_run(executable, arguments, argument_count);
+    return expect_success ? succeeded : !succeeded;
 }
 
 static void cleanup(void) {
@@ -91,14 +87,57 @@ static void cleanup(void) {
 }
 
 int main(int argc, char** argv) {
-    const char* mlp_options =
-        "--steps 1 --batch 1 --ctx 2 --d_embed 2 --h_dim 4 --lr 0.01 "
-        "--eval_every 1 --save_every 1 --seed 123";
-    const char* transformer_options =
-        "--arch transformer --steps 1 --batch 1 --n_layers 1 --n_heads 1 "
-        "--d_model 2 --d_ff 4 --max_seq_len 2 --lr 0.01 --eval_every 1 "
-        "--save_every 1 --seed 321";
-    char arguments[CLI_WORKFLOW_COMMAND_MAX];
+    static const char* const mlp_train[] = {
+        "train", "--manifest", "tr11_cli_manifest.tezm", "--ckpt",
+        "tr11_cli_mlp.ckpt", "--steps", "1", "--batch", "1", "--ctx",
+        "2", "--d_embed", "2", "--h_dim", "4", "--lr", "0.01",
+        "--eval_every", "1", "--save_every", "1", "--seed", "123"
+    };
+    static const char* const mlp_test[] = {
+        "test", "--manifest", "tr11_cli_manifest.tezm", "--ckpt",
+        "tr11_cli_mlp.ckpt", "--steps", "1", "--batch", "1", "--ctx",
+        "2", "--d_embed", "2", "--h_dim", "4", "--lr", "0.01",
+        "--eval_every", "1", "--save_every", "1", "--seed", "123"
+    };
+    static const char* const mlp_infer[] = {
+        "infer", "--ckpt", "tr11_cli_mlp.ckpt", "--prompt", "ab",
+        "--steps", "2", "--seed", "123"
+    };
+    static const char* const transformer_train[] = {
+        "train", "--manifest", "tr11_cli_manifest.tezm", "--ckpt",
+        "tr11_cli_transformer.ckpt", "--arch", "transformer", "--steps", "1",
+        "--batch", "1", "--n_layers", "1", "--n_heads", "1", "--d_model",
+        "2", "--d_ff", "4", "--max_seq_len", "2", "--lr", "0.01",
+        "--eval_every", "1", "--save_every", "1", "--seed", "321"
+    };
+    static const char* const transformer_test[] = {
+        "test", "--manifest", "tr11_cli_manifest.tezm", "--ckpt",
+        "tr11_cli_transformer.ckpt", "--arch", "transformer", "--steps", "1",
+        "--batch", "1", "--n_layers", "1", "--n_heads", "1", "--d_model",
+        "2", "--d_ff", "4", "--max_seq_len", "2", "--lr", "0.01",
+        "--eval_every", "1", "--save_every", "1", "--seed", "321"
+    };
+    static const char* const transformer_infer[] = {
+        "infer", "--arch", "transformer", "--ckpt",
+        "tr11_cli_transformer.ckpt", "--prompt", "ab", "--steps", "2",
+        "--seed", "321"
+    };
+    static const char* const conflicting_inputs[] = {
+        "train", "--data", "tr11_cli_train.txt", "--manifest",
+        "tr11_cli_manifest.tezm"
+    };
+    static const char* const corrupt_test[] = {
+        "test", "--manifest", "tr11_cli_corrupt.tezm", "--ckpt",
+        "tr11_cli_mlp.ckpt", "--steps", "1", "--batch", "1", "--ctx", "2",
+        "--d_embed", "2", "--h_dim", "4", "--lr", "0.01",
+        "--eval_every", "1", "--save_every", "1", "--seed", "123"
+    };
+    static const char* const mismatched_resume[] = {
+        "train", "--manifest", "tr11_cli_alt_manifest.tezm", "--ckpt",
+        "tr11_cli_mlp.ckpt", "--steps", "1", "--batch", "1", "--ctx", "2",
+        "--d_embed", "2", "--h_dim", "4", "--lr", "0.01",
+        "--eval_every", "1", "--save_every", "1", "--seed", "123"
+    };
     int ok = argc == 2 && argv[1] != NULL;
 
     cleanup();
@@ -120,42 +159,29 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-#define RUN_FORMAT(expect_success, ...)                                      \
-    do {                                                                     \
-        const int n = snprintf(arguments, sizeof(arguments), __VA_ARGS__);   \
-        if (n < 0 || (size_t)n >= sizeof(arguments) ||                       \
-            !run_command(argv[1], arguments, expect_success)) {              \
-            cleanup();                                                       \
-            return 1;                                                        \
-        }                                                                    \
+#define RUN_ARGUMENTS(expect_success, arguments)                            \
+    do {                                                                    \
+        if (!run_command(argv[1], arguments,                                \
+                         sizeof(arguments) / sizeof((arguments)[0]),        \
+                         expect_success)) {                                 \
+            cleanup();                                                      \
+            return 1;                                                       \
+        }                                                                   \
     } while (0)
 
-    RUN_FORMAT(1, "train --manifest tr11_cli_manifest.tezm --ckpt "
-                  "tr11_cli_mlp.ckpt %s", mlp_options);
-    RUN_FORMAT(1, "train --manifest tr11_cli_manifest.tezm --ckpt "
-                  "tr11_cli_mlp.ckpt %s", mlp_options);
-    RUN_FORMAT(1, "test --manifest tr11_cli_manifest.tezm --ckpt "
-                  "tr11_cli_mlp.ckpt %s", mlp_options);
-    RUN_FORMAT(1, "infer --ckpt tr11_cli_mlp.ckpt --prompt ab --steps 2 "
-                  "--seed 123");
+    RUN_ARGUMENTS(1, mlp_train);
+    RUN_ARGUMENTS(1, mlp_train);
+    RUN_ARGUMENTS(1, mlp_test);
+    RUN_ARGUMENTS(1, mlp_infer);
+    RUN_ARGUMENTS(1, transformer_train);
+    RUN_ARGUMENTS(1, transformer_train);
+    RUN_ARGUMENTS(1, transformer_test);
+    RUN_ARGUMENTS(1, transformer_infer);
+    RUN_ARGUMENTS(0, conflicting_inputs);
+    RUN_ARGUMENTS(0, corrupt_test);
+    RUN_ARGUMENTS(0, mismatched_resume);
 
-    RUN_FORMAT(1, "train --manifest tr11_cli_manifest.tezm --ckpt "
-                  "tr11_cli_transformer.ckpt %s", transformer_options);
-    RUN_FORMAT(1, "train --manifest tr11_cli_manifest.tezm --ckpt "
-                  "tr11_cli_transformer.ckpt %s", transformer_options);
-    RUN_FORMAT(1, "test --manifest tr11_cli_manifest.tezm --ckpt "
-                  "tr11_cli_transformer.ckpt %s", transformer_options);
-    RUN_FORMAT(1, "infer --arch transformer --ckpt tr11_cli_transformer.ckpt "
-                  "--prompt ab --steps 2 --seed 321");
-
-    RUN_FORMAT(0, "train --data tr11_cli_train.txt --manifest "
-                  "tr11_cli_manifest.tezm");
-    RUN_FORMAT(0, "test --manifest tr11_cli_corrupt.tezm --ckpt "
-                  "tr11_cli_mlp.ckpt %s", mlp_options);
-    RUN_FORMAT(0, "train --manifest tr11_cli_alt_manifest.tezm --ckpt "
-                  "tr11_cli_mlp.ckpt %s", mlp_options);
-
-#undef RUN_FORMAT
+#undef RUN_ARGUMENTS
     cleanup();
     puts("TR11 CLI manifest workflow: PASS");
     return 0;

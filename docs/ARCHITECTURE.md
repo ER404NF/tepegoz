@@ -2142,15 +2142,18 @@ publication without conflating those policies with row encoding.
 
 The whole-manifest `TEZM` v1 container adds a 24-byte header containing magic,
 version, record count, fixed record size, and zero flags. It emits accepted
-records in ascending source-byte order using an allocation-free selection pass,
-so caller order does not affect identity. A 32-byte SHA-256 footer covers the
-header and all `TEZR` bytes. Decoding is two-pass: the first pass verifies the
-container digest, every record, strict ordering, shared build identity, exact-
-duplicate exclusion, and nonempty train/validation/test coverage; only the
-second pass publishes records to caller storage. This O(n^2) reference path is
-chosen for bounded, allocation-free transactional behavior. Large-scale
-manifests will require a separately profiled streaming/indexed design rather
-than weakening this canonical contract.
+records in ascending source-byte order using its checked source index, so caller
+order does not affect identity. The review-closure implementation
+replaces selection and pairwise duplicate scans with checked temporary indexes
+and a deterministic bottom-up merge sort. Source and `(byte_size, SHA-256,
+split)` orders are each O(n log n); group arithmetic preserves exact duplicate,
+cross-split, and duplicate-source pair counts. The same helper drives audit,
+decode validation, serialization order, and identity generation, preventing
+policy drift. A 32-byte SHA-256 footer covers the header and all `TEZR` bytes.
+Decode validates each record once into compact index metadata and publishes
+caller records only after digest, ordering, shared identity, duplicate, and
+nonempty-split validation succeeds. All index allocation and size arithmetic is
+checked, and allocation failure preserves outputs.
 
 Canonical TEZM files are capped at 256 MiB and use the same durable publication
 ordering as checkpoints: an exclusively created same-directory temporary file
@@ -2158,9 +2161,13 @@ is completely written, flushed, platform-synchronized, and closed before atomic
 replacement. Windows uses write-through replacement; POSIX synchronizes the
 containing directory after rename. All pre-replacement failures preserve an
 existing destination and attempt to remove only the writer-owned temporary
-file. A post-rename POSIX directory-sync failure is still reported even though
-the new complete file may already be visible. This is a software ordering
-contract, not physical power-loss certification.
+file. Atomic replacement is the publication commit point. After that point the
+new complete file is already visible, so parent-directory sync or close failure
+cannot be returned as an ordinary save failure implying preservation of the old
+destination. The API returns success for published replacements; success means
+publication, while post-commit physical durability remains uncertain and is not
+power-loss certification. Fault seams cover immediately before and after
+replacement plus POSIX directory sync and close.
 
 File loading first enforces the fixed size limit and checked `long`/`size_t`/
 `uint64_t` conversions, then reads and closes the exact file before invoking the
@@ -2310,8 +2317,12 @@ are recorded in `TR11_TOKENIZER_DECISION_2026-11-15.md`.
 status printer. CMake passes it the built baseline and focused-test executable
 paths. It runs each target, passes the real runner path into the CLI workflow,
 records each exit status independently, and prints the final PASS only when all
-statuses are successful. Paths are length-bounded and quoted for POSIX shells
-and Windows `cmd.exe`; malformed or missing inputs fail closed.
+statuses are successful. A shared test-process helper uses `CreateProcess` with
+Windows CRT-compatible argv quoting on Windows and `fork`/`execv`/`waitpid` on
+POSIX. No command shell interprets executable paths or arguments. Missing
+programs, nonzero exits, and abnormal termination fail closed; tests cover
+spaces and shell metacharacters in the child path and workflow argument. The
+CLI workflow uses the same helper with explicit argv arrays.
 
 This intentionally duplicates work already registered as individual CTests.
 The individual entries preserve focused failure diagnostics, while the

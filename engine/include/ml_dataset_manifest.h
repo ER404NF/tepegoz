@@ -33,6 +33,9 @@ typedef enum {
     ML_DATASET_MANIFEST_FAULT_SYNC,
     ML_DATASET_MANIFEST_FAULT_CLOSE,
     ML_DATASET_MANIFEST_FAULT_REPLACE,
+    ML_DATASET_MANIFEST_FAULT_AFTER_REPLACE,
+    ML_DATASET_MANIFEST_FAULT_DIRECTORY_SYNC,
+    ML_DATASET_MANIFEST_FAULT_DIRECTORY_CLOSE,
     ML_DATASET_MANIFEST_FAULT_CLEANUP
 } ml_dataset_manifest_fault;
 
@@ -40,6 +43,9 @@ typedef enum {
 void ml_dataset_manifest_test_set_fault(ml_dataset_manifest_fault fault,
                                         size_t occurrence);
 void ml_dataset_manifest_test_reset_fault(void);
+
+/* Comparisons performed by the most recent indexed audit; test-only evidence. */
+size_t ml_dataset_manifest_test_last_index_comparisons(void);
 
 typedef enum {
     ML_DATASET_SPLIT_TRAIN = 1,
@@ -134,10 +140,15 @@ ml_status ml_dataset_manifest_deserialize(
 /*
  * Transactionally publish a canonical TEZM file. The input must pass the same
  * policy validation as ml_dataset_manifest_serialize. All validation and size
- * checks precede filesystem mutation. Before replacement, failure preserves an
- * existing destination and removes the caller-owned temporary file. File data
- * is flushed and platform-synchronized before atomic same-directory replace.
- * Physical power-loss survival is outside this software contract.
+ * checks precede filesystem mutation. Atomic same-directory replacement is the
+ * publication commit point. Every failure returned before that point preserves
+ * an existing destination and removes the implementation-owned temporary file.
+ * Once replacement succeeds, this function returns ML_STATUS_OK even if a
+ * subsequent POSIX parent-directory sync/close reports an error: the new file
+ * is already externally visible and must never be reported as "not published".
+ * ML_STATUS_OK therefore certifies publication, not physical power-loss
+ * durability. File data is flushed and platform-synchronized before replace;
+ * physical power-loss survival remains outside this software contract.
  */
 ml_status ml_dataset_manifest_save_file(
     const char* path,

@@ -1,27 +1,13 @@
 #include <stdio.h>
-#include <stdlib.h>
 
-#define TR11_GATE_COMMAND_MAX 4096u
+#include "ml_test_process.h"
 
 static int run_executable(const char* executable, const char* argument) {
-    char command[TR11_GATE_COMMAND_MAX];
-    int length;
+    const char* arguments[1];
     if (executable == NULL) return 0;
-    if (argument == NULL) {
-        length = snprintf(command, sizeof(command), "\"%s\"", executable);
-    } else {
-#ifdef _WIN32
-        /* cmd.exe removes one outer quote pair before parsing a quoted program
-         * plus quoted argument. Preserve both inner path quotes explicitly. */
-        length = snprintf(command, sizeof(command), "\"\"%s\" \"%s\"\"",
-                          executable, argument);
-#else
-        length = snprintf(command, sizeof(command), "\"%s\" \"%s\"",
-                          executable, argument);
-#endif
-    }
-    if (length < 0 || (size_t)length >= sizeof(command)) return 0;
-    return system(command) == 0;
+    arguments[0] = argument;
+    return ml_test_process_run(executable, argument == NULL ? NULL : arguments,
+                               argument == NULL ? 0u : 1u);
 }
 
 static void print_result(const char* label, int passed) {

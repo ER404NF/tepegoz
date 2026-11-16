@@ -24,8 +24,9 @@ Run `engine_smoke` for the preserved MS1 through MS7, TR1, TR3, and TR10
 baseline. Run the registered `tr11_gate` CTest for the real aggregate TR11
 result; it executes the baseline and all focused TR11 targets and prints
 `TR11 FINAL RESULT: PASS` only when every component succeeds. TR10 is
-owner-approved as of 2026-11-13. TR11 Implementation and Verification are
-complete and READY FOR REVIEW; its Approval and Release remain unset. See
+owner-approved as of 2026-11-13. TR11 Implementation is complete, local
+independent-review verification is green, and a fresh hosted matrix is pending.
+Approval and Release remain unset. See
 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for design details and the
 reasoning behind specific choices (numeric layer scope, checkpoint format,
 short-prompt policy, and so on). See [`docs/ROADMAP.md`](docs/ROADMAP.md) for
@@ -146,8 +147,13 @@ portable checksummed `TEZR` v1 encoding. The `TEZM` v1 container source-sorts
 records canonically and binds the complete accepted manifest with SHA-256;
 bounded file save/load now use exclusive same-directory staging, complete
 flush/sync/close, atomic replacement, transactional decode, and deterministic
-allocation and I/O fault coverage. Physical power-loss durability is not
-certified.
+allocation and I/O fault coverage. Validation, duplicate auditing,
+serialization order, and identity generation use deterministic O(n log n)
+indexed merge passes through the supported 193,397-record limit. Atomic
+replacement is the publication commit point: pre-commit failures preserve the
+old destination, while post-commit directory-sync uncertainty still returns
+publication success because the replacement is already visible. Success does
+not certify physical power-loss durability.
 Candidate-source policy v1 also streams and reauthenticates each file, applies
 stable UTF-8/language/quality/fixed-unsafe-phrase/email-shaped-data and exact/
 formatting-only duplicate reasons, protects held-out splits by deterministic
@@ -169,7 +175,9 @@ TEZM SHA-256; legacy raw-file datasets retain an explicit absent identity.
 The registered `cli_manifest_workflow` test exercises accepted-manifest
 publication, MLP and transformer train/save/exact-resume/test/infer, and
 rejects conflicting inputs, corrupt manifests, and resume under a different
-manifest identity.
+manifest identity. The workflow and aggregate gate execute child programs
+directly (`CreateProcess` on Windows, `fork`/`execv`/`waitpid` on POSIX), never
+through a command shell.
 
 The TR11 tokenizer gate records a KEEP-BYTE decision. An evaluation-only
 304-token byte-fallback pair candidate shortened the fixed English,

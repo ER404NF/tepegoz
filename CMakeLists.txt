@@ -134,7 +134,9 @@ add_executable(engine_runner
 
 target_link_libraries(engine_runner PRIVATE tepegoz_engine)
 
-add_executable(cli_manifest_workflow engine/tests/cli_manifest_workflow.c)
+add_executable(cli_manifest_workflow
+        engine/tests/cli_manifest_workflow.c
+        engine/tests/ml_test_process.c)
 target_link_libraries(cli_manifest_workflow PRIVATE tepegoz_engine)
 add_test(NAME cli_manifest_workflow
          COMMAND cli_manifest_workflow $<TARGET_FILE:engine_runner>)
@@ -142,7 +144,11 @@ set_tests_properties(cli_manifest_workflow PROPERTIES
         WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
         LABELS "cli;dataset;workflow;tr11")
 
-add_executable(tr11_gate engine/tests/tr11_gate.c)
+add_executable(tr11_gate
+        engine/tests/tr11_gate.c
+        engine/tests/ml_test_process.c)
+add_executable(tr11_gate_child engine/tests/tr11_gate_child.c)
+set_target_properties(tr11_gate_child PROPERTIES OUTPUT_NAME "tr11 child & test")
 add_dependencies(tr11_gate engine_smoke tokenizer_tests tokenizer_decision
         sha256_tests dataset_manifest_tests dataset_pipeline_tests
         cli_manifest_workflow engine_runner)
@@ -159,6 +165,61 @@ add_test(NAME tr11_gate
 set_tests_properties(tr11_gate PROPERTIES
         WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
         LABELS "aggregate;tr11")
+add_test(NAME tr11_gate_direct_process
+         COMMAND tr11_gate
+                 $<TARGET_FILE:tr11_gate_child>
+                 $<TARGET_FILE:tr11_gate_child>
+                 $<TARGET_FILE:tr11_gate_child>
+                 $<TARGET_FILE:tr11_gate_child>
+                 $<TARGET_FILE:tr11_gate_child>
+                 $<TARGET_FILE:tr11_gate_child>
+                 $<TARGET_FILE:tr11_gate_child>
+                 "workflow arg & $ space")
+set_tests_properties(tr11_gate_direct_process PROPERTIES
+        PASS_REGULAR_EXPRESSION "TR11 FINAL RESULT: PASS"
+        LABELS "aggregate;process;tr11")
+add_test(NAME tr11_gate_child_failure
+         COMMAND tr11_gate
+                 $<TARGET_FILE:tr11_gate_child>
+                 $<TARGET_FILE:tr11_gate_child>
+                 $<TARGET_FILE:tr11_gate_child>
+                 $<TARGET_FILE:tr11_gate_child>
+                 $<TARGET_FILE:tr11_gate_child>
+                 $<TARGET_FILE:tr11_gate_child>
+                 $<TARGET_FILE:tr11_gate_child>
+                 fail)
+set_tests_properties(tr11_gate_child_failure PROPERTIES
+        WILL_FAIL TRUE
+        FAIL_REGULAR_EXPRESSION "TR11 FINAL RESULT: PASS"
+        LABELS "aggregate;process;negative;tr11")
+add_test(NAME tr11_gate_abnormal_child
+         COMMAND tr11_gate
+                 $<TARGET_FILE:tr11_gate_child>
+                 $<TARGET_FILE:tr11_gate_child>
+                 $<TARGET_FILE:tr11_gate_child>
+                 $<TARGET_FILE:tr11_gate_child>
+                 $<TARGET_FILE:tr11_gate_child>
+                 $<TARGET_FILE:tr11_gate_child>
+                 $<TARGET_FILE:tr11_gate_child>
+                 abnormal)
+set_tests_properties(tr11_gate_abnormal_child PROPERTIES
+        WILL_FAIL TRUE
+        FAIL_REGULAR_EXPRESSION "TR11 FINAL RESULT: PASS"
+        LABELS "aggregate;process;negative;tr11")
+add_test(NAME tr11_gate_start_failure
+         COMMAND tr11_gate
+                 "${CMAKE_CURRENT_BINARY_DIR}/missing tr11 child & test"
+                 $<TARGET_FILE:tr11_gate_child>
+                 $<TARGET_FILE:tr11_gate_child>
+                 $<TARGET_FILE:tr11_gate_child>
+                 $<TARGET_FILE:tr11_gate_child>
+                 $<TARGET_FILE:tr11_gate_child>
+                 $<TARGET_FILE:tr11_gate_child>
+                 "workflow arg & $ space")
+set_tests_properties(tr11_gate_start_failure PROPERTIES
+        WILL_FAIL TRUE
+        FAIL_REGULAR_EXPRESSION "TR11 FINAL RESULT: PASS"
+        LABELS "aggregate;process;negative;tr11")
 
 # Strict compile settings.
 # Warnings become errors so weak C code is caught before later AI modules depend on it.
@@ -182,6 +243,7 @@ if (MSVC)
     target_compile_options(dataset_pipeline_tests PRIVATE /W4 /WX)
     target_compile_options(cli_manifest_workflow PRIVATE /W4 /WX)
     target_compile_options(tr11_gate PRIVATE /W4 /WX)
+    target_compile_options(tr11_gate_child PRIVATE /W4 /WX)
     target_compile_options(transformer_runtime_runner PRIVATE /W4 /WX)
 else()
     target_compile_options(tepegoz_engine PRIVATE -Wall -Wextra -Wpedantic -Werror)
@@ -196,5 +258,6 @@ else()
     target_compile_options(dataset_pipeline_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
     target_compile_options(cli_manifest_workflow PRIVATE -Wall -Wextra -Wpedantic -Werror)
     target_compile_options(tr11_gate PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    target_compile_options(tr11_gate_child PRIVATE -Wall -Wextra -Wpedantic -Werror)
     target_compile_options(transformer_runtime_runner PRIVATE -Wall -Wextra -Wpedantic -Werror)
 endif()

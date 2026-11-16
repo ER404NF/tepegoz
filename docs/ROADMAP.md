@@ -249,7 +249,7 @@ be silently changed or folded into the first model implementation.
 | TR3-H | Autoregressive inference | TR3-G | PASS |
 | TR3-I | Final end-to-end acceptance | TR3-A-TR3-H | PASS |
 | TR10 | Multi-layer and multi-head capability | TR3 | PASS |
-| TR11 | Tokenizer and production data pipeline | TR10 | READY FOR REVIEW (Approval and Release unset) |
+| TR11 | Tokenizer and production data pipeline | TR10 | REVIEW CLOSURE IN VERIFICATION (Approval and Release unset) |
 | SCALE-0 | Accelerator/distributed scope decision | TR11 verified plus explicit owner scope inputs | DEFERRED |
 | SC1 | Accelerator backend | SCALE-0 approved | DEFERRED |
 | SC2 | Distributed training and recovery | SC1 | DEFERRED |
@@ -1890,17 +1890,18 @@ Exit criteria:
 Objective: replace ad hoc raw-file training with a reproducible, measurable data
 contract suitable for larger experiments.
 
-Current status: **READY FOR REVIEW**. Implementation and verification are
-complete at commit `58b43b73ebe5adad3cad5ff412db9cd49c5a4a9b`; hosted run
-<https://github.com/ER404NF/tepegoz/actions/runs/43680505640> passed all ten
-supported jobs. Approval and Release remain unset. No production corpus,
+Current status: **REVIEW CLOSURE IN VERIFICATION**. The independent-review
+repairs are implemented and pass fresh local Debug, Release, and UBSan suites;
+a fresh hosted matrix for the repair commit is still required before returning
+to READY FOR REVIEW. Approval and Release remain unset. No production corpus,
 physical power-loss certification, accelerator, distributed, or scale claim is
-included. See `TR11_COMPLETION_EVIDENCE_2026-11-15.md`.
+included. See `TR11_COMPLETION_EVIDENCE_2026-11-15.md` and
+`TR11_REVIEW_CLOSURE_2026-11-16.md`.
 
 | TR11 status dimension | State |
 | --- | --- |
 | Implementation | COMPLETE |
-| Verification | COMPLETE |
+| Verification | IN PROGRESS - local complete; fresh hosted matrix pending |
 | Approval | UNSET |
 | Release | UNSET |
 
@@ -2109,6 +2110,18 @@ Debug and Release suites pass 15/15 locally, and a fresh MinGW UBSan trap-mode
 suite also passes 15/15. Local ASan/LSan runtimes are unavailable; hosted Linux
 sanitizer evidence remains required before verification is complete.
 
+Independent-review closure replaces every manifest pairwise duplicate scan and
+canonical-selection scan with a shared deterministic O(n log n) merge index,
+including a near-limit 193,397-record structural complexity test. Atomic
+replacement is now the documented publication commit point: all pre-commit
+failures preserve the previous destination, while post-commit directory
+durability uncertainty returns publication success and never implies rollback.
+The aggregate gate and CLI workflow no longer use `system()`; direct process
+execution covers paths with spaces/metacharacters, nonzero exits, signal
+termination, and startup failure. Fresh strict-warning MinGW Debug, Release,
+and UBSan trap-mode suites pass 19/19 locally. Fresh hosted evidence remains
+pending for the repair commit.
+
 Decision gate:
 
 - Compare byte-level tokens with a versioned subword tokenizer using compression
@@ -2256,6 +2269,7 @@ documented TR3 CPU/reference scope on 2026-10-22. TR10 is PASS: the owner
 approved it on 2026-11-13 based on commit
 `c1b0d8b5483d346c0e2b92881e659959a7310bcd` and hosted run
 <https://github.com/ER404NF/tepegoz/actions/runs/43278232056>. TR10 Release
-remains unset. TR11 Implementation and Verification are COMPLETE and its status
-is READY FOR REVIEW; Approval and Release remain UNSET. SCALE-0 and SC1-SC4
+remains unset. TR11 Implementation is COMPLETE and independent-review
+Verification is IN PROGRESS pending a fresh hosted matrix; Approval and Release
+remain UNSET. SCALE-0 and SC1-SC4
 retain separate gates and authorization requirements and were not started.

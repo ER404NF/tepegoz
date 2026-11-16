@@ -1,6 +1,7 @@
 #include "ml_dataset_manifest_test.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "ml_dataset_manifest.h"
@@ -214,7 +215,7 @@ static ml_status manifest_test_record_codec(void) {
     uint8_t unchanged[ML_DATASET_MANIFEST_RECORD_SERIALIZED_SIZE];
     size_t encoded_size = 0u;
     size_t repeated_size = 0u;
-    size_t i;
+    size_t i = 0u;
     manifest_test_record_alias alias;
     manifest_test_record_alias alias_before;
 
@@ -307,6 +308,7 @@ static ml_status manifest_test_audit_and_contamination(void) {
     static const uint8_t test_data[] = { 't', 'e', 's', 't' };
     ml_tokenizer tokenizer;
     ml_dataset_manifest_record records[3];
+    ml_dataset_manifest_record duplicate_group[3];
     ml_dataset_manifest_audit audit;
     if (ml_tokenizer_init_byte(&tokenizer) != ML_STATUS_OK ||
         ml_dataset_manifest_record_from_bytes(
@@ -342,6 +344,19 @@ static ml_status manifest_test_audit_and_contamination(void) {
             ML_STATUS_INVALID_STATE ||
         audit.exact_duplicate_pairs != 1u ||
         audit.cross_split_duplicate_pairs != 1u) {
+        return ML_STATUS_ERROR;
+    }
+    memcpy(duplicate_group, records, sizeof(duplicate_group));
+    duplicate_group[1].byte_size = duplicate_group[0].byte_size;
+    duplicate_group[2].byte_size = duplicate_group[0].byte_size;
+    memcpy(duplicate_group[1].sha256, duplicate_group[0].sha256,
+           ML_SHA256_DIGEST_SIZE);
+    memcpy(duplicate_group[2].sha256, duplicate_group[0].sha256,
+           ML_SHA256_DIGEST_SIZE);
+    if (ml_dataset_manifest_audit_records(duplicate_group, 3u, &audit) !=
+            ML_STATUS_OK ||
+        audit.exact_duplicate_pairs != 3u ||
+        audit.cross_split_duplicate_pairs != 3u) {
         return ML_STATUS_ERROR;
     }
     if (ml_dataset_manifest_record_from_bytes(
@@ -384,6 +399,96 @@ static ml_status manifest_test_audit_failure_preserves_output(void) {
         return ML_STATUS_ERROR;
     }
     return ML_STATUS_OK;
+}
+
+static size_t manifest_test_ceil_log2(size_t value) {
+    size_t result = 0u;
+    size_t power = 1u;
+    while (power < value) {
+        if (power > SIZE_MAX / 2u) return SIZE_MAX;
+        power *= 2u;
+        ++result;
+    }
+    return result;
+}
+
+static ml_status manifest_test_indexed_scale_and_failures(void) {
+    const size_t count = ML_DATASET_MANIFEST_MAX_RECORDS;
+    ml_dataset_manifest_record* records;
+    ml_dataset_manifest_audit audit;
+    ml_dataset_manifest_audit before;
+    ml_tokenizer tokenizer;
+    size_t comparisons;
+    size_t comparison_bound;
+    size_t i;
+    ml_status result = ML_STATUS_ERROR;
+    if (count < 3u || count > SIZE_MAX / sizeof(*records) ||
+        ml_tokenizer_init_byte(&tokenizer) != ML_STATUS_OK) {
+        return ML_STATUS_ERROR;
+    }
+    records = (ml_dataset_manifest_record*)calloc(count, sizeof(*records));
+    if (records == NULL) return ML_STATUS_ERROR;
+    for (i = 0u; i < count; ++i) {
+        const size_t source_number = count - i;
+        const int length = snprintf(records[i].source,
+                                    sizeof(records[i].source),
+                                    "scale://%06zu", source_number);
+        if (length < 0 || (size_t)length >= sizeof(records[i].source)) {
+            goto cleanup;
+        }
+        memcpy(records[i].authorization, "authorized", 11u);
+        records[i].sha256[0] = (uint8_t)i;
+        records[i].sha256[1] = (uint8_t)(i >> 8u);
+        records[i].sha256[2] = (uint8_t)(i >> 16u);
+        records[i].sha256[3] = (uint8_t)(i >> 24u);
+        records[i].byte_size = (uint64_t)i + 1u;
+        records[i].tokenizer = tokenizer;
+        records[i].filter_version = ML_DATASET_FILTER_VERSION;
+        records[i].split = (uint32_t)(i % 3u) + 1u;
+    }
+    if (ml_dataset_manifest_validate(records, count, &audit) != ML_STATUS_OK ||
+        audit.record_count != (uint64_t)count ||
+        audit.exact_duplicate_pairs != 0u ||
+        audit.duplicate_source_pairs != 0u) {
+        goto cleanup;
+    }
+    comparisons = ml_dataset_manifest_test_last_index_comparisons();
+    comparison_bound = 2u * count * manifest_test_ceil_log2(count);
+    if (comparisons == 0u || comparisons > comparison_bound) goto cleanup;
+
+    records[count - 1u].byte_size = records[0].byte_size;
+    memcpy(records[count - 1u].sha256, records[0].sha256,
+           ML_SHA256_DIGEST_SIZE);
+    memcpy(records[count - 1u].source, records[0].source,
+           sizeof(records[count - 1u].source));
+    if (ml_dataset_manifest_audit_records(records, count, &audit) !=
+            ML_STATUS_OK ||
+        audit.exact_duplicate_pairs != 1u ||
+        audit.cross_split_duplicate_pairs !=
+            (records[0].split == records[count - 1u].split ? 0u : 1u) ||
+        audit.duplicate_source_pairs != 1u) {
+        goto cleanup;
+    }
+
+    memset(&audit, 0xa5, sizeof(audit));
+    before = audit;
+    for (i = 1u; i <= 2u; ++i) {
+        ml_dataset_manifest_test_set_fault(ML_DATASET_MANIFEST_FAULT_ALLOCATE,
+                                           i);
+        if (ml_dataset_manifest_audit_records(records, count, &audit) !=
+                ML_STATUS_ERROR ||
+            memcmp(&audit, &before, sizeof(audit)) != 0) {
+            ml_dataset_manifest_test_reset_fault();
+            goto cleanup;
+        }
+        ml_dataset_manifest_test_reset_fault();
+    }
+    result = ML_STATUS_OK;
+
+cleanup:
+    ml_dataset_manifest_test_reset_fault();
+    free(records);
+    return result;
 }
 
 static ml_status manifest_test_container_codec(void) {
@@ -554,20 +659,29 @@ static ml_status manifest_test_file_persistence(void) {
         ML_DATASET_MANIFEST_FAULT_READ,
         ML_DATASET_MANIFEST_FAULT_CLOSE
     };
+    static const ml_dataset_manifest_fault post_commit_faults[] = {
+        ML_DATASET_MANIFEST_FAULT_AFTER_REPLACE,
+        ML_DATASET_MANIFEST_FAULT_DIRECTORY_SYNC,
+        ML_DATASET_MANIFEST_FAULT_DIRECTORY_CLOSE
+    };
     ml_dataset_manifest_record records[3];
+    ml_dataset_manifest_record replacement[3];
     ml_dataset_manifest_record loaded[3];
     ml_dataset_manifest_record before[3];
     ml_dataset_manifest_record* allocated = NULL;
     uint8_t canonical[MANIFEST_TEST_CONTAINER_SIZE];
+    uint8_t replacement_canonical[MANIFEST_TEST_CONTAINER_SIZE];
     uint8_t disk[MANIFEST_TEST_CONTAINER_SIZE + 1u];
     uint8_t malformed[MANIFEST_TEST_CONTAINER_SIZE + 1u];
     uint8_t swap[ML_DATASET_MANIFEST_RECORD_SERIALIZED_SIZE];
     uint8_t digest[ML_SHA256_DIGEST_SIZE];
     size_t canonical_size = 0u;
+    size_t replacement_size = 0u;
     size_t disk_size = 0u;
     size_t loaded_count = 0u;
     size_t allocated_count = 0u;
-    size_t i;
+    size_t i = 0u;
+    const char* stage = "initial persistence";
     ml_status result = ML_STATUS_ERROR;
 
     (void)remove(path);
@@ -594,10 +708,22 @@ static ml_status manifest_test_file_persistence(void) {
         memcmp(allocated, loaded, sizeof(loaded)) != 0) {
         goto cleanup;
     }
+    stage = "replacement encoding";
+    memcpy(replacement, records, sizeof(replacement));
+    replacement[0].sha256[0] ^= 0x5au;
+    ++replacement[0].byte_size;
+    if (ml_dataset_manifest_serialize(
+            replacement, 3u, replacement_canonical,
+            sizeof(replacement_canonical), &replacement_size) != ML_STATUS_OK ||
+        replacement_size != sizeof(replacement_canonical) ||
+        memcmp(replacement_canonical, canonical, sizeof(canonical)) == 0) {
+        goto cleanup;
+    }
     ml_dataset_manifest_records_free(allocated);
     allocated = NULL;
     allocated_count = 0u;
-    for (i = 1u; i <= 2u; ++i) {
+    stage = "load allocation faults";
+    for (i = 1u; i <= 4u; ++i) {
         ml_dataset_manifest_test_set_fault(
             ML_DATASET_MANIFEST_FAULT_ALLOCATE, i);
         if (ml_dataset_manifest_load_alloc(path, &allocated,
@@ -610,9 +736,10 @@ static ml_status manifest_test_file_persistence(void) {
         if (allocated != NULL || allocated_count != 0u) goto cleanup;
     }
 
+    stage = "precommit save faults";
     for (i = 0u; i < sizeof(save_faults) / sizeof(save_faults[0]); ++i) {
         ml_dataset_manifest_test_set_fault(save_faults[i], 1u);
-        if (ml_dataset_manifest_save_file(path, records, 3u) !=
+        if (ml_dataset_manifest_save_file(path, replacement, 3u) !=
                 ML_STATUS_IO_ERROR) {
             ml_dataset_manifest_test_reset_fault();
             goto cleanup;
@@ -627,10 +754,11 @@ static ml_status manifest_test_file_persistence(void) {
         }
     }
 
-    for (i = 1u; i <= 2u; ++i) {
+    stage = "save allocation faults";
+    for (i = 1u; i <= 7u; ++i) {
         ml_dataset_manifest_test_set_fault(
             ML_DATASET_MANIFEST_FAULT_ALLOCATE, i);
-        if (ml_dataset_manifest_save_file(path, records, 3u) !=
+        if (ml_dataset_manifest_save_file(path, replacement, 3u) !=
                 ML_STATUS_ERROR) {
             ml_dataset_manifest_test_reset_fault();
             goto cleanup;
@@ -645,6 +773,30 @@ static ml_status manifest_test_file_persistence(void) {
         }
     }
 
+    stage = "postcommit save faults";
+    for (i = 0u;
+         i < sizeof(post_commit_faults) / sizeof(post_commit_faults[0]);
+         ++i) {
+        ml_dataset_manifest_test_set_fault(post_commit_faults[i], 1u);
+        if (ml_dataset_manifest_save_file(path, replacement, 3u) !=
+                ML_STATUS_OK) {
+            ml_dataset_manifest_test_reset_fault();
+            goto cleanup;
+        }
+        ml_dataset_manifest_test_reset_fault();
+        if (manifest_test_read_file(path, disk, sizeof(disk), &disk_size) !=
+                ML_STATUS_OK ||
+            disk_size != sizeof(replacement_canonical) ||
+            memcmp(disk, replacement_canonical,
+                   sizeof(replacement_canonical)) != 0 ||
+            !manifest_test_file_absent(temporary) ||
+            manifest_test_write_file(path, canonical, sizeof(canonical)) !=
+                ML_STATUS_OK) {
+            goto cleanup;
+        }
+    }
+
+    stage = "load I/O faults";
     memset(loaded, 0xa5, sizeof(loaded));
     memcpy(before, loaded, sizeof(before));
     loaded_count = 777u;
@@ -661,16 +813,19 @@ static ml_status manifest_test_file_persistence(void) {
             goto cleanup;
         }
     }
-    ml_dataset_manifest_test_set_fault(
-        ML_DATASET_MANIFEST_FAULT_ALLOCATE, 1u);
-    if (ml_dataset_manifest_load_file(path, loaded, 3u, &loaded_count) !=
-            ML_STATUS_ERROR) {
+    for (i = 1u; i <= 3u; ++i) {
+        ml_dataset_manifest_test_set_fault(
+            ML_DATASET_MANIFEST_FAULT_ALLOCATE, i);
+        if (ml_dataset_manifest_load_file(path, loaded, 3u, &loaded_count) !=
+                ML_STATUS_ERROR) {
+            ml_dataset_manifest_test_reset_fault();
+            goto cleanup;
+        }
         ml_dataset_manifest_test_reset_fault();
-        goto cleanup;
-    }
-    ml_dataset_manifest_test_reset_fault();
-    if (loaded_count != 777u || memcmp(loaded, before, sizeof(loaded)) != 0) {
-        goto cleanup;
+        if (loaded_count != 777u ||
+            memcmp(loaded, before, sizeof(loaded)) != 0) {
+            goto cleanup;
+        }
     }
 
     memcpy(malformed, canonical, sizeof(canonical));
@@ -733,6 +888,7 @@ static ml_status manifest_test_file_persistence(void) {
     result = ML_STATUS_OK;
 
 cleanup:
+    if (result != ML_STATUS_OK) printf("manifest persistence stage: %s (%zu)\n", stage, i);
     ml_dataset_manifest_test_reset_fault();
     ml_dataset_manifest_records_free(allocated);
     (void)remove(path);
@@ -741,16 +897,22 @@ cleanup:
 }
 
 ml_status ml_run_dataset_manifest_tests(void) {
-    if (manifest_test_record_construction() != ML_STATUS_OK ||
-        manifest_test_rejects_invalid_transactionally() != ML_STATUS_OK ||
-        manifest_test_record_codec() != ML_STATUS_OK ||
-        manifest_test_audit_and_contamination() != ML_STATUS_OK ||
-        manifest_test_audit_failure_preserves_output() != ML_STATUS_OK ||
-        manifest_test_container_codec() != ML_STATUS_OK ||
-        manifest_test_file_persistence() != ML_STATUS_OK) {
-        printf("[FAIL] dataset manifest tests\n");
-        return ML_STATUS_ERROR;
-    }
+#define MANIFEST_RUN_TEST(test) \
+    do { \
+        if ((test)() != ML_STATUS_OK) { \
+            printf("[FAIL] dataset manifest test: %s\n", #test); \
+            return ML_STATUS_ERROR; \
+        } \
+    } while (0)
+    MANIFEST_RUN_TEST(manifest_test_record_construction);
+    MANIFEST_RUN_TEST(manifest_test_rejects_invalid_transactionally);
+    MANIFEST_RUN_TEST(manifest_test_record_codec);
+    MANIFEST_RUN_TEST(manifest_test_audit_and_contamination);
+    MANIFEST_RUN_TEST(manifest_test_audit_failure_preserves_output);
+    MANIFEST_RUN_TEST(manifest_test_indexed_scale_and_failures);
+    MANIFEST_RUN_TEST(manifest_test_container_codec);
+    MANIFEST_RUN_TEST(manifest_test_file_persistence);
+#undef MANIFEST_RUN_TEST
     printf("[PASS] dataset manifest tests\n");
     return ML_STATUS_OK;
 }

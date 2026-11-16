@@ -1,5 +1,9 @@
 # TR11 Completion Evidence - 2026-11-15
 
+> Historical pre-review baseline. Independent review reopened Verification on
+> 2026-11-16; `TR11_REVIEW_CLOSURE_2026-11-16.md` supersedes current status and
+> approval evidence until a fresh repair-commit matrix passes.
+
 ## 1. Milestone and scope
 
 TR11 - Tokenizer and production data pipeline is **READY FOR REVIEW**.
