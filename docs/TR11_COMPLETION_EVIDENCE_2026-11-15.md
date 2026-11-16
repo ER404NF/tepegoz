@@ -2,7 +2,7 @@
 
 > Historical pre-review baseline. Independent review reopened Verification on
 > 2026-11-16; `TR11_REVIEW_CLOSURE_2026-11-16.md` supersedes current status and
-> approval evidence until a fresh repair-commit matrix passes.
+> approval evidence with repair commit 8b9ef257 and hosted run 43926368493.
 
 ## 1. Milestone and scope
 

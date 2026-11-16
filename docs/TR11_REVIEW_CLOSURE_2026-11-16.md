@@ -2,9 +2,9 @@
 
 ## Status
 
-TR11 implementation remains COMPLETE. Independent-review verification is IN
-PROGRESS pending a fresh hosted matrix for the repair commit. Approval and
-Release remain UNSET. SCALE-0 and SC1-SC4 were not started.
+TR11 independent-review Implementation and Verification are COMPLETE and the
+milestone is READY FOR REVIEW. Approval and Release remain UNSET. SCALE-0 and
+SC1-SC4 were not started.
 
 ## Findings and repairs
 
@@ -59,8 +59,13 @@ ignored build products and are not committed.
 
 ## Hosted verification
 
-Pending a fresh GitHub Actions run from the repair commit. The historical run
-43680829237 is not used as evidence for these repairs.
+- Repair commit: `8b9ef257bae02dfc5a5e6537d107ef4f900bd044`.
+- GitHub Actions: <https://github.com/ER404NF/tepegoz/actions/runs/43926368493>.
+- Result: 10/10 jobs PASS across Linux GCC/Clang Debug/Release, macOS Clang
+  Debug/Release, Windows MSVC Debug/Release, Windows MinGW Debug/Release, and
+  the hosted ASan+LSan+UBSan job.
+
+The historical run 43680829237 is not used as evidence for these repairs.
 
 ## Remaining limitations
 

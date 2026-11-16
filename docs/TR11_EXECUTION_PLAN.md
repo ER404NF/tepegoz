@@ -17,8 +17,8 @@ verified user-facing behavior.
   jobs passed at the starting commit.
 - TR0-TR3: complete; TR3 owner-approved for its documented CPU/reference scope.
 - TR10: complete and owner-approved; Release remains unset.
-- TR11: Implementation complete; independent-review Verification IN PROGRESS
-  pending fresh hosted evidence; Approval and Release remain unset.
+- TR11: independent-review Implementation and Verification complete; READY FOR
+  REVIEW; Approval and Release remain unset.
 - SCALE-0 and SC1-SC4: not authorized by this plan.
 
 The starting implementation includes the canonical byte tokenizer and its TEZK
@@ -227,7 +227,7 @@ suite pass. Hosted evidence must reference the final commit, not the baseline.
 | Exact reconciliation | COMPLETE - policy/source/split/reason/shard totals | PASS | fresh Debug and Release PASS | final run 43680505640 PASS |
 | Training/checkpoint/CLI integration | COMPLETE - manifest load, MLP v3, transformer TEZT v5, explicit held-out test mode | PASS including real MLP/transformer runner workflow and negative cases | fresh Debug and Release PASS | final run 43680505640 PASS |
 | Tokenizer comparison decision | COMPLETE - KEEP-BYTE | PASS: fixed English, multilingual UTF-8, all-byte roundtrip/count/throughput evidence | fresh Debug and Release PASS | final run 43680505640 PASS |
-| TR11 aggregate gate and review closure | COMPLETE | PASS with direct-process negative coverage and required final line | fresh Debug, Release, and UBSan trap-mode 19/19 PASS | fresh repair-commit matrix pending |
+| TR11 aggregate gate and review closure | COMPLETE | PASS with direct-process negative coverage and required final line | fresh Debug, Release, and UBSan trap-mode 19/19 PASS | run 43926368493: 10/10 PASS at 8b9ef257 |
 
 Independent-review closure is locally complete: manifest audit, decode,
 serialization ordering, and identity now share a checked deterministic O(n log
@@ -235,7 +235,7 @@ n) merge index; publication commit-point faults are covered before/after
 replacement and at POSIX directory sync/close; aggregate and CLI child
 execution use no shell. Fresh strict-warning Debug, Release, and UBSan
 trap-mode suites pass 19/19. Hosted verification for the repair commit is
-pending, so TR11 Verification remains IN PROGRESS until that matrix is green.
+complete: run 43926368493 passed all ten jobs at repair commit 8b9ef257.
 
 ## Exit checklist
 
@@ -261,7 +261,8 @@ pending, so TR11 Verification remains IN PROGRESS until that matrix is green.
 - [x] Final hosted matrix passes every supported job at the verified implementation commit.
 - [x] The real aggregate output contains `TR11 FINAL RESULT: PASS`.
 - [x] ROADMAP, ARCHITECTURE, README, headers, and this ledger agree.
-- [x] TR11 Implementation is COMPLETE; Approval and Release remain UNSET.
-- [ ] Independent-review Verification awaits a fresh green hosted matrix for
-      the repair commit; local Debug, Release, and UBSan are 19/19 PASS.
+- [x] TR11 independent-review Implementation and Verification are COMPLETE;
+      Approval and Release remain UNSET.
+- [x] Fresh repair-commit run 43926368493 passes all ten supported jobs; local
+      Debug, Release, and UBSan are 19/19 PASS.
 

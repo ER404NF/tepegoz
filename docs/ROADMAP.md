@@ -249,7 +249,7 @@ be silently changed or folded into the first model implementation.
 | TR3-H | Autoregressive inference | TR3-G | PASS |
 | TR3-I | Final end-to-end acceptance | TR3-A-TR3-H | PASS |
 | TR10 | Multi-layer and multi-head capability | TR3 | PASS |
-| TR11 | Tokenizer and production data pipeline | TR10 | REVIEW CLOSURE IN VERIFICATION (Approval and Release unset) |
+| TR11 | Tokenizer and production data pipeline | TR10 | READY FOR REVIEW (Approval and Release unset) |
 | SCALE-0 | Accelerator/distributed scope decision | TR11 verified plus explicit owner scope inputs | DEFERRED |
 | SC1 | Accelerator backend | SCALE-0 approved | DEFERRED |
 | SC2 | Distributed training and recovery | SC1 | DEFERRED |
@@ -1890,10 +1890,10 @@ Exit criteria:
 Objective: replace ad hoc raw-file training with a reproducible, measurable data
 contract suitable for larger experiments.
 
-Current status: **REVIEW CLOSURE IN VERIFICATION**. The independent-review
-repairs are implemented and pass fresh local Debug, Release, and UBSan suites;
-a fresh hosted matrix for the repair commit is still required before returning
-to READY FOR REVIEW. Approval and Release remain unset. No production corpus,
+Current status: **READY FOR REVIEW**. Independent-review closure is complete at
+commit `8b9ef257bae02dfc5a5e6537d107ef4f900bd044`; hosted run
+<https://github.com/ER404NF/tepegoz/actions/runs/43926368493> passed all ten
+supported jobs. Approval and Release remain unset. No production corpus,
 physical power-loss certification, accelerator, distributed, or scale claim is
 included. See `TR11_COMPLETION_EVIDENCE_2026-11-15.md` and
 `TR11_REVIEW_CLOSURE_2026-11-16.md`.
@@ -1901,7 +1901,7 @@ included. See `TR11_COMPLETION_EVIDENCE_2026-11-15.md` and
 | TR11 status dimension | State |
 | --- | --- |
 | Implementation | COMPLETE |
-| Verification | IN PROGRESS - local complete; fresh hosted matrix pending |
+| Verification | COMPLETE |
 | Approval | UNSET |
 | Release | UNSET |
 
@@ -2119,8 +2119,8 @@ durability uncertainty returns publication success and never implies rollback.
 The aggregate gate and CLI workflow no longer use `system()`; direct process
 execution covers paths with spaces/metacharacters, nonzero exits, signal
 termination, and startup failure. Fresh strict-warning MinGW Debug, Release,
-and UBSan trap-mode suites pass 19/19 locally. Fresh hosted evidence remains
-pending for the repair commit.
+and UBSan trap-mode suites pass 19/19 locally. Hosted run 43926368493 passes all
+ten supported jobs, including ASan, LSan, and UBSan.
 
 Decision gate:
 
@@ -2269,7 +2269,7 @@ documented TR3 CPU/reference scope on 2026-10-22. TR10 is PASS: the owner
 approved it on 2026-11-13 based on commit
 `c1b0d8b5483d346c0e2b92881e659959a7310bcd` and hosted run
 <https://github.com/ER404NF/tepegoz/actions/runs/43278232056>. TR10 Release
-remains unset. TR11 Implementation is COMPLETE and independent-review
-Verification is IN PROGRESS pending a fresh hosted matrix; Approval and Release
-remain UNSET. SCALE-0 and SC1-SC4
+remains unset. TR11 independent-review Implementation and Verification are
+COMPLETE and its status is READY FOR REVIEW; Approval and Release remain UNSET.
+SCALE-0 and SC1-SC4
 retain separate gates and authorization requirements and were not started.

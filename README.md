@@ -24,9 +24,8 @@ Run `engine_smoke` for the preserved MS1 through MS7, TR1, TR3, and TR10
 baseline. Run the registered `tr11_gate` CTest for the real aggregate TR11
 result; it executes the baseline and all focused TR11 targets and prints
 `TR11 FINAL RESULT: PASS` only when every component succeeds. TR10 is
-owner-approved as of 2026-11-13. TR11 Implementation is complete, local
-independent-review verification is green, and a fresh hosted matrix is pending.
-Approval and Release remain unset. See
+owner-approved as of 2026-11-13. TR11 independent-review closure is complete
+and READY FOR REVIEW; its Approval and Release remain unset. See
 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for design details and the
 reasoning behind specific choices (numeric layer scope, checkpoint format,
 short-prompt policy, and so on). See [`docs/ROADMAP.md`](docs/ROADMAP.md) for
