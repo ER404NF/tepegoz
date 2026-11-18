@@ -14,6 +14,7 @@
 #include "ml_cli.h"
 #include "ml_dataset_manifest.h"
 #include "ml_dataset_pipeline.h"
+#include "ml_scale_accounting.h"
 #include "ml_timer.h"
 #include "ml_tokenizer.h"
 #include "ml_transformer_checkpoint.h"
@@ -568,6 +569,31 @@ static const char* profile_compiler(void) {
 #endif
 }
 
+static int profile_print_accounting(const profile_case* definition) {
+    ml_scale_accounting_request request;
+    ml_scale_memory_accounting result;
+    size_t live_bytes;
+    memset(&request, 0, sizeof(request));
+    request.config = definition->config;
+    request.batch_size = definition->batch;
+    request.sequence_length = definition->sequence;
+    request.storage_precision = ML_SCALE_PRECISION_FP32;
+    request.mode = ML_SCALE_MODE_TRAINING;
+    request.optimizer = ML_CLI_OPTIMIZER_ADAM;
+    if (ml_scale_memory_account(&request, &result) != ML_STATUS_OK ||
+        result.total_peak_estimated_bytes < result.checkpoint_staging_bytes ||
+        result.total_peak_estimated_bytes - result.checkpoint_staging_bytes <
+            result.manifest_staging_bytes) return 0;
+    live_bytes = result.total_peak_estimated_bytes -
+                 result.checkpoint_staging_bytes -
+                 result.manifest_staging_bytes;
+    printf("# accounted_live_training_bytes case=%s value=%zu\n",
+           definition->name, live_bytes);
+    printf("# accounted_checkpoint_staging_bytes case=%s value=%zu\n",
+           definition->name, result.checkpoint_staging_bytes);
+    return 1;
+}
+
 int main(int argc, char** argv) {
     const profile_case cases[] = {
         { "dev-32x2-c16-b2", { 32, 128, 2, 16, 2 }, 2, 16 },
@@ -595,7 +621,8 @@ int main(int argc, char** argv) {
     for (index = 0u; index < case_count && ok; ++index) {
         profile_model_state state;
         double setup_ms;
-        if (!profile_model_state_init(&state, &cases[index], &setup_ms)) {
+        if (!profile_print_accounting(&cases[index]) ||
+            !profile_model_state_init(&state, &cases[index], &setup_ms)) {
             ok = 0;
             break;
         }
