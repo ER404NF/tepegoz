@@ -126,7 +126,10 @@ static int rejects_preserving_output(ml_scale_accounting_request* request) {
 
 static int test_invalid_and_overflow(void) {
     ml_scale_accounting_request request;
+    ml_scale_memory_accounting output;
+    ml_scale_memory_accounting before;
     size_t preserved = 12345u;
+    size_t preserved_bytes = 54321u;
 
     memset(&request, 0, sizeof(request));
     request.config.d_model = 4;
@@ -139,6 +142,12 @@ static int test_invalid_and_overflow(void) {
     request.storage_precision = ML_SCALE_PRECISION_FP32;
     request.mode = ML_SCALE_MODE_TRAINING;
     request.optimizer = ML_CLI_OPTIMIZER_SGD;
+
+    memset(&output, 0x5a, sizeof(output));
+    before = output;
+    if (ml_scale_memory_account(NULL, &output) == ML_STATUS_OK ||
+        memcmp(&output, &before, sizeof(output)) != 0 ||
+        ml_scale_memory_account(&request, NULL) == ML_STATUS_OK) return 0;
 
     request.sequence_length = 7;
     if (!rejects_preserving_output(&request)) {
@@ -189,7 +198,9 @@ static int test_invalid_and_overflow(void) {
     request.config.max_seq_len = INT_MAX;
     request.config.n_heads = 1;
     if (ml_transformer_kv_cache_element_count(&request.config, &preserved) ==
-            ML_STATUS_OK || preserved != 12345u) {
+            ML_STATUS_OK || preserved != 12345u ||
+        ml_transformer_kv_cache_byte_size(&request.config, &preserved_bytes) ==
+            ML_STATUS_OK || preserved_bytes != 54321u) {
         printf("invalid diagnostic: kv overflow (%zu)\n", preserved);
         return 0;
     }

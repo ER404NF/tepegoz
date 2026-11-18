@@ -34,6 +34,13 @@ short-prompt policy, and so on). See [`docs/ROADMAP.md`](docs/ROADMAP.md) for
 the preserved MLP baseline, the transformer milestone sequence, current status,
 and the acceptance gates for each next stage.
 
+SCALE-0 CPU profiling, checked memory accounting, retention analysis, and a
+proposed accelerator ADR are ready for owner review. SCALE-0 is not approved,
+and no accelerator or distributed backend has been implemented. Run the
+Release `scale_profiler` and `scale_memory_report` executables to reproduce the
+local evidence; see `docs/SCALE0_OWNER_DECISION_REQUEST.md` for the unresolved
+scope, hardware, cost, library, precision, operating-system, and legal gates.
+
 ## Try It
 
 ```bash

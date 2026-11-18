@@ -250,7 +250,7 @@ be silently changed or folded into the first model implementation.
 | TR3-I | Final end-to-end acceptance | TR3-A-TR3-H | PASS |
 | TR10 | Multi-layer and multi-head capability | TR3 | PASS |
 | TR11 | Tokenizer and production data pipeline | TR10 | PASS (owner-approved; Release unset) |
-| SCALE-0 | Accelerator/distributed scope decision | TR11 approved plus explicit owner scope inputs | DEFERRED |
+| SCALE-0 | Accelerator/distributed scope decision | TR11 approved plus explicit owner scope inputs | READY FOR REVIEW (Approval unset) |
 | SC1 | Accelerator backend | SCALE-0 approved | DEFERRED |
 | SC2 | Distributed training and recovery | SC1 | DEFERRED |
 | SC3 | Controlled pretraining and scaling laws | SC2 | DEFERRED |
@@ -2160,6 +2160,27 @@ Exit criteria:
 
 This is a mandatory approval gate, not an automatic continuation.
 
+Current status: **READY FOR REVIEW**. CPU profiling, checked memory accounting,
+retention analysis, architecture options, and the owner decision request are
+complete at code evidence commit
+`f78b10a7141a94f379443d2d43c17a439bec6fd9`. The recommended CUDA-first ADR is
+PROPOSED, not accepted. Approval remains UNSET; SC1-SC4 remain blocked.
+
+| SCALE-0 status dimension | State |
+| --- | --- |
+| Evidence implementation | COMPLETE |
+| Local verification | COMPLETE |
+| Architecture decision | PROPOSED |
+| Approval | UNSET |
+| Release | UNSET |
+
+Evidence and decision documents:
+
+- `SCALE0_EXECUTION_PLAN.md`
+- `SCALE0_PROFILING_REPORT.md`
+- `SCALE0_ARCHITECTURE_OPTIONS.md`
+- `SCALE0_OWNER_DECISION_REQUEST.md`
+
 Required inputs:
 
 - TR3-H profiler results broken down by matmul, attention, normalization,
@@ -2277,5 +2298,7 @@ remains unset. TR11 independent-review Implementation and Verification are
 COMPLETE, and the owner approved the documented reference scope on 2026-11-18
 based on commit `53b0cffef62c11ae757f5a6339e7f4ca73a0e876` and hosted run
 <https://github.com/ER404NF/tepegoz/actions/runs/43927558610>. TR11 Release
-remains unset. SCALE-0 is now dependency-eligible but retains a separate owner
-decision gate; SC1-SC4 remain unapproved and were not started.
+remains unset. SCALE-0's evidence package is READY FOR REVIEW: profiling,
+accounting, retention analysis, and a proposed CUDA-first ADR are complete, but
+the owner decisions and Approval remain UNSET. SC1-SC4 remain unapproved and
+were not started.
