@@ -2329,6 +2329,20 @@ The individual entries preserve focused failure diagnostics, while the
 aggregate provides one milestone-specific acceptance result. Neither replaces
 the supported-platform CI matrix or owner approval.
 
+## TR11 owner approval boundary
+
+The owner approved TR11 on 2026-11-18 based on current verified commit
+`53b0cffef62c11ae757f5a6339e7f4ca73a0e876` and GitHub Actions run
+43927558610, which passed all ten supported jobs. The approval accepts the
+documented C11 reference scope: KEEP-BYTE, the bounded 256 MiB contiguous
+trainer adapter, deterministic policy-v1 limitations, logical-shard sampling
+as a correctness reference, and no physical power-loss certification.
+
+This approval does not set TR11 Release and does not approve SCALE-0 or
+SC1-SC4. Accelerator APIs, vendor libraries, distributed communication,
+precision policy, hardware, cost, and legal/data-governance authority remain
+separate SCALE-0 owner decisions.
+
 ## Milestone gates
 
 `ml_milestone_gate.c` prints a PASS/FAIL report per milestone. Each gate

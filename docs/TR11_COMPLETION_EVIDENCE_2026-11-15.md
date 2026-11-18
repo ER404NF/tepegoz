@@ -1,13 +1,15 @@
 # TR11 Completion Evidence - 2026-11-15
 
 > Historical pre-review baseline. Independent review reopened Verification on
-> 2026-11-16; `TR11_REVIEW_CLOSURE_2026-11-16.md` supersedes current status and
-> approval evidence with repair commit 8b9ef257 and hosted run 43926368493.
+> 2026-11-16; `TR11_REVIEW_CLOSURE_2026-11-16.md` supersedes the repair status.
+> The owner approved TR11 on 2026-11-18 based on current verified commit
+> 53b0cffef62c11ae757f5a6339e7f4ca73a0e876 and hosted run 43927558610.
 
 ## 1. Milestone and scope
 
-TR11 - Tokenizer and production data pipeline is **READY FOR REVIEW**.
-Implementation and Verification are COMPLETE. Approval and Release are UNSET.
+TR11 - Tokenizer and production data pipeline is **PASS**.
+Implementation and Verification are COMPLETE, Approval is APPROVED, and
+Release is UNSET.
 This milestone covers the C11 reference engine's tokenizer identity, governed
 manifest pipeline, deterministic held-out splits and shards, checkpoint-bound
 dataset identity, explicit test execution, and tokenizer decision evidence. It
@@ -161,19 +163,18 @@ aggregate smoke suites respectively.
   distributed recovery, production scale, or legal/data-governance approval is
   claimed.
 
-## 12. Recommended approval statement
+## 12. Owner approval
 
-> I approve TR11 - Tokenizer and production data pipeline based on commit
-> `58b43b73ebe5adad3cad5ff412db9cd49c5a4a9b` and GitHub Actions run
-> `43680505640`. I accept the documented C11 reference scope, KEEP-BYTE
-> decision, bounded 256 MiB trainer adapter, deterministic policy limitations,
-> and exclusion of production-corpus, physical power-loss, accelerator, and
-> distributed-scale certification. This approval does not set Release and does
-> not approve SCALE-0 or SC1-SC4.
+On 2026-11-18, the owner approved TR11 based on independent-review repair
+commit `8b9ef257bae02dfc5a5e6537d107ef4f900bd044`, current verified main commit
+`53b0cffef62c11ae757f5a6339e7f4ca73a0e876`, and GitHub Actions run
+<https://github.com/ER404NF/tepegoz/actions/runs/43927558610>. The approval
+accepts the documented reference scope and residual limitations. It does not
+set Release and does not approve SCALE-0 or SC1-SC4.
 
 ## 13. Next dependency-eligible milestone
 
-SCALE-0 is the next roadmap gate after TR11 approval, but it requires explicit
+SCALE-0 is the next dependency-eligible roadmap gate, but it requires explicit
 owner scope inputs covering target model/context/token budgets, wall-clock and
 reliability goals, hardware, permitted accelerator/vendor libraries, cost, and
-legal authority. SCALE-0 and SC1-SC4 were not started in this work.
+legal authority. SCALE-0 is not approved; SC1-SC4 remain unstarted.

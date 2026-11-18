@@ -249,8 +249,8 @@ be silently changed or folded into the first model implementation.
 | TR3-H | Autoregressive inference | TR3-G | PASS |
 | TR3-I | Final end-to-end acceptance | TR3-A-TR3-H | PASS |
 | TR10 | Multi-layer and multi-head capability | TR3 | PASS |
-| TR11 | Tokenizer and production data pipeline | TR10 | READY FOR REVIEW (Approval and Release unset) |
-| SCALE-0 | Accelerator/distributed scope decision | TR11 verified plus explicit owner scope inputs | DEFERRED |
+| TR11 | Tokenizer and production data pipeline | TR10 | PASS (owner-approved; Release unset) |
+| SCALE-0 | Accelerator/distributed scope decision | TR11 approved plus explicit owner scope inputs | DEFERRED |
 | SC1 | Accelerator backend | SCALE-0 approved | DEFERRED |
 | SC2 | Distributed training and recovery | SC1 | DEFERRED |
 | SC3 | Controlled pretraining and scaling laws | SC2 | DEFERRED |
@@ -1890,10 +1890,14 @@ Exit criteria:
 Objective: replace ad hoc raw-file training with a reproducible, measurable data
 contract suitable for larger experiments.
 
-Current status: **READY FOR REVIEW**. Independent-review closure is complete at
+Current status: **PASS**. Independent-review closure is complete at
 commit `8b9ef257bae02dfc5a5e6537d107ef4f900bd044`; hosted run
 <https://github.com/ER404NF/tepegoz/actions/runs/43926368493> passed all ten
-supported jobs. Approval and Release remain unset. No production corpus,
+supported jobs. The owner approved the documented TR11 reference scope on
+2026-11-18 based on current verified commit
+`53b0cffef62c11ae757f5a6339e7f4ca73a0e876` and hosted run
+<https://github.com/ER404NF/tepegoz/actions/runs/43927558610>. Release remains
+unset. No production corpus,
 physical power-loss certification, accelerator, distributed, or scale claim is
 included. See `TR11_COMPLETION_EVIDENCE_2026-11-15.md` and
 `TR11_REVIEW_CLOSURE_2026-11-16.md`.
@@ -1902,7 +1906,7 @@ included. See `TR11_COMPLETION_EVIDENCE_2026-11-15.md` and
 | --- | --- |
 | Implementation | COMPLETE |
 | Verification | COMPLETE |
-| Approval | UNSET |
+| Approval | APPROVED |
 | Release | UNSET |
 
 First verified bounded step: `ml_tokenizer` defines a canonical allocation-free
@@ -2270,6 +2274,8 @@ approved it on 2026-11-13 based on commit
 `c1b0d8b5483d346c0e2b92881e659959a7310bcd` and hosted run
 <https://github.com/ER404NF/tepegoz/actions/runs/43278232056>. TR10 Release
 remains unset. TR11 independent-review Implementation and Verification are
-COMPLETE and its status is READY FOR REVIEW; Approval and Release remain UNSET.
-SCALE-0 and SC1-SC4
-retain separate gates and authorization requirements and were not started.
+COMPLETE, and the owner approved the documented reference scope on 2026-11-18
+based on commit `53b0cffef62c11ae757f5a6339e7f4ca73a0e876` and hosted run
+<https://github.com/ER404NF/tepegoz/actions/runs/43927558610>. TR11 Release
+remains unset. SCALE-0 is now dependency-eligible but retains a separate owner
+decision gate; SC1-SC4 remain unapproved and were not started.

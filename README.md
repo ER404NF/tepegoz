@@ -25,7 +25,9 @@ baseline. Run the registered `tr11_gate` CTest for the real aggregate TR11
 result; it executes the baseline and all focused TR11 targets and prints
 `TR11 FINAL RESULT: PASS` only when every component succeeds. TR10 is
 owner-approved as of 2026-11-13. TR11 independent-review closure is complete
-and READY FOR REVIEW; its Approval and Release remain unset. See
+and was owner-approved on 2026-11-18 based on commit
+`53b0cffef62c11ae757f5a6339e7f4ca73a0e876` and hosted run 43927558610;
+TR11 Release remains unset. See
 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for design details and the
 reasoning behind specific choices (numeric layer scope, checkpoint format,
 short-prompt policy, and so on). See [`docs/ROADMAP.md`](docs/ROADMAP.md) for

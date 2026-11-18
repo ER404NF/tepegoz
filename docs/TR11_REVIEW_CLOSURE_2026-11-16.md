@@ -2,9 +2,9 @@
 
 ## Status
 
-TR11 independent-review Implementation and Verification are COMPLETE and the
-milestone is READY FOR REVIEW. Approval and Release remain UNSET. SCALE-0 and
-SC1-SC4 were not started.
+TR11 independent-review Implementation and Verification are COMPLETE. The
+owner approved TR11 on 2026-11-18; Release remains UNSET. SCALE-0 and SC1-SC4
+are not approved.
 
 ## Findings and repairs
 
@@ -67,10 +67,26 @@ ignored build products and are not committed.
 
 The historical run 43680829237 is not used as evidence for these repairs.
 
+## Owner approval
+
+The owner approved the documented TR11 reference scope on 2026-11-18 based on:
+
+- independent-review repair commit
+  `8b9ef257bae02dfc5a5e6537d107ef4f900bd044`;
+- current verified main commit
+  `53b0cffef62c11ae757f5a6339e7f4ca73a0e876`; and
+- GitHub Actions run
+  <https://github.com/ER404NF/tepegoz/actions/runs/43927558610>, which passed
+  all ten supported jobs.
+
+Approval accepts the documented policy, adapter, sampler, tokenizer, and
+durability limitations. It does not set Release and does not approve SCALE-0
+or SC1-SC4.
+
 ## Remaining limitations
 
 Policy v1 remains a deterministic reference filter rather than semantic
 safety/privacy classification. The trainer adapter remains capped at 256 MiB,
 and logical-shard sampling remains a correctness reference. No production
 corpus, physical power-loss survival, accelerator execution, distributed
-recovery, scale readiness, Approval, or Release is claimed.
+recovery, scale readiness, or Release is claimed.
