@@ -1,6 +1,6 @@
 # ADR-SCALE-0: Scalable Backend Direction
 
-**Status:** Proposed - owner decision required
+**Status:** Accepted - bounded SC1 engineering authorized
 
 **Date:** 2026-11-18
 
@@ -17,9 +17,11 @@ numerical-oracle tests without importing an external ML framework.
 
 Current primary-source constraints include:
 
-- CUDA 13.4 documents supported Windows and Visual Studio configurations;
-  cuBLAS documents mixed/narrow-precision matmul modes. NCCL packages and its
-  optimized collectives are documented for Linux distributions.
+- NVIDIA's current CUDA documentation describes supported Windows and Visual
+  Studio configurations; the installed toolkit version must be detected rather
+  than inferred from the documentation version. cuBLAS documents
+  mixed/narrow-precision matmul modes. NCCL packages and its optimized
+  collectives are documented for Linux distributions.
   ([CUDA Windows guide](https://docs.nvidia.com/cuda/cuda-installation-guide-microsoft-windows/index.html),
   [cuBLAS guide](https://docs.nvidia.com/cuda/cublas/index.html),
   [NCCL install guide](https://docs.nvidia.com/deeplearning/nccl/install-guide/index.html))
@@ -47,7 +49,7 @@ Current primary-source constraints include:
 Documentation availability does not prove that the owner has compatible
 hardware, licenses, budget, or operational experience.
 
-## Decision proposed
+## Decision
 
 Adopt an optional CUDA-first backend behind a stable C ABI, with Linux as the
 production accelerator OS and Windows as a single-device developer target.
@@ -57,7 +59,11 @@ path unchanged as the oracle. Reserve NCCL for SC2 after single-device SC1 is
 approved. Do not authorize custom fused kernels until profiling proves a
 library baseline insufficient.
 
-This is a recommendation, not an accepted decision.
+The owner accepted this decision on 2026-11-18 for SC1 single-device
+engineering on the existing RTX 4060 Laptop GPU with 8 GB VRAM. The cost cap is
+USD 0. CUDA installation, paid services, hardware purchases, pilot training,
+production data, distributed execution, and binary redistribution remain
+unauthorized. Physical support claims require measured execution.
 
 ## Options considered
 
@@ -157,6 +163,7 @@ pilot/candidate envelopes. It remains the oracle, not the scale backend.
 
 ## Exit criterion
 
-SCALE-0 becomes approved only when the owner answers the decision request and
-accepts a revised ADR with concrete scope/cost/legal authority. Until then its
-status is READY FOR REVIEW, Approval UNSET, and SC1 is blocked.
+Satisfied on 2026-11-18 by the explicit answers in
+`SCALE0_OWNER_DECISION_REQUEST.md`. SCALE-0 evidence and Approval are COMPLETE
+and APPROVED; Release remains UNSET. SC1 is IN PROGRESS. SC2-SC4 remain
+deferred and this decision supplies no evidence of physical CUDA execution.

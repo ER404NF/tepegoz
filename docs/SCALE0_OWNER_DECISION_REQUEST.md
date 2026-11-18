@@ -26,31 +26,31 @@ SC1 single-device engineering.
   alternative; SYCL and Vulkan carry materially higher portability/toolchain or
   custom-kernel burden.
 
-## Decisions required
+## Recorded owner decisions
 
-Record an explicit answer for every row. Recommended defaults are conservative
-starting points, not implied authorization.
+The owner recorded these answers on 2026-11-18. They authorize SC1
+single-device engineering only.
 
 | Decision | Recommended default | Owner answer |
 | --- | --- | --- |
-| SC1 target model | Development up to 100M parameters; validate the 86.99M pilot shape | UNSET |
-| Initial context | 2,048 tokens; do not promise 4K/8K before memory-efficient attention evidence | UNSET |
-| Engineering token budget | Synthetic/governed fixtures only, up to 100M tokens for SC1 validation | UNSET |
-| Pilot token budget | Cap at 1B tokens, separately approved after SC1 | UNSET |
-| Wall-clock budget | 24-hour soak plus at most 7 days for a separately approved pilot | UNSET |
-| Reliability target | No silent fallback; deterministic CPU oracle; restart from last accepted checkpoint; 24-hour single-device soak with zero leaks/non-finite state | UNSET |
-| Hardware | One NVIDIA GPU with at least 24 GB for SC1; 48-80 GB preferred for margin | UNSET |
-| Cost envelope | USD 0 authorized by this ADR; owner must set a hard purchase/cloud cap before provisioning | UNSET |
-| Accelerator API | CUDA Runtime/Driver behind a repository-owned C ABI | UNSET |
-| Vendor libraries | Permit cuBLASLt and narrowly selected CUDA libraries after license inventory | UNSET |
-| C++ policy | Permit optional isolated CUDA/C++ translation units; keep CPU reference/public ABI C11 | UNSET |
-| Custom kernels | Prohibit initially; allow only after library baseline profiling plus CPU conformance tests | UNSET |
-| Distributed library | NCCL on Linux, but only in SC2 after SC1 approval | UNSET |
-| Precision | FP32 oracle; BF16 storage with FP32 accumulation/master/Adam when supported; FP16 fallback with loss scaling | UNSET |
-| Supported OS | CPU: current Linux/macOS/Windows matrix; accelerator: Linux production, Windows single-device development; no macOS accelerator claim | UNSET |
-| Checkpoint direction | Authorize design of versioned sharded vNext; preserve TEZT v5 read compatibility | UNSET |
-| Legal/vendor terms | Require review of CUDA redistribution/vendor terms before distributing binaries | UNSET |
-| Data governance | No production corpus or pretraining until source/license/privacy/safety authority is documented in SC3 | UNSET |
+| SC1 target model | Development up to 100M parameters; validate the 86.99M pilot shape | Existing RTX 4060 Laptop GPU bring-up; begin small and at or below the 20M-parameter checkpoint limit. The 86.99M shape is not physically accepted without suitable hardware evidence. |
+| Initial context | 2,048 tokens; do not promise 4K/8K before memory-efficient attention evidence | Architecture target 2,048; bring up 128, 256 and 512 first and increase only with measured memory evidence. |
+| Engineering token budget | Synthetic/governed fixtures only, up to 100M tokens for SC1 validation | APPROVED exactly as recommended; not production pretraining authority. |
+| Pilot token budget | Cap at 1B tokens, separately approved after SC1 | No pilot authorized. A later proposal may request at most 1B tokens with separate hardware, cost and data approval. |
+| Wall-clock budget | 24-hour soak plus at most 7 days for a separately approved pilot | Ordinary tests plus one local single-device soak up to 24 hours. No seven-day run. |
+| Reliability target | No silent fallback; deterministic CPU oracle; restart from last accepted checkpoint; 24-hour single-device soak with zero leaks/non-finite state | APPROVED, including explicit backend identity, transactional failures and no silently accepted NaN/Inf. |
+| Hardware | One NVIDIA GPU with at least 24 GB for SC1; 48-80 GB preferred for margin | Existing NVIDIA GeForce RTX 4060 Laptop GPU, 8 GB VRAM, compute capability 8.9 for bring-up only. No purchase or cloud provisioning. |
+| Cost envelope | USD 0 authorized by this ADR; owner must set a hard purchase/cloud cap before provisioning | USD 0; existing hardware and free tooling only. No billable trial or service. |
+| Accelerator API | CUDA Runtime/Driver behind a repository-owned C ABI | APPROVED; detect and document the actually installed toolkit. Toolkit installation requires separate confirmation. |
+| Vendor libraries | Permit cuBLASLt and narrowly selected CUDA libraries after license inventory | APPROVED after exact version, linkage, redistribution, isolation and CPU-only behavior are documented. |
+| C++ policy | Permit optional isolated CUDA/C++ translation units; keep CPU reference/public ABI C11 | APPROVED exactly as recommended. |
+| Custom kernels | Prohibit initially; allow only after library baseline profiling plus CPU conformance tests | Prohibited initially; later use also requires written rationale, deterministic/failure tests and material benchmark benefit. |
+| Distributed library | NCCL on Linux, but only in SC2 after SC1 approval | Reserved for SC2; no distributed SC1 implementation. |
+| Precision | FP32 oracle; BF16 storage with FP32 accumulation/master/Adam when supported; FP16 fallback with loss scaling | FP32 first; BF16 only if actual device/toolkit support is correct; FP16 fallback with explicit loss scaling. |
+| Supported OS | CPU: current Linux/macOS/Windows matrix; accelerator: Linux production, Windows single-device development; no macOS accelerator claim | APPROVED; no macOS accelerator or distributed Windows claim. |
+| Checkpoint direction | Authorize design of versioned sharded vNext; preserve TEZT v5 read compatibility | Planning and implementation authorized; preserve v5 reads and retain the current implementation until migration/corruption tests pass. |
+| Legal/vendor terms | Require review of CUDA redistribution/vendor terms before distributing binaries | Toolkit engineering use approved; accelerator binary/vendor-library distribution is not approved. |
+| Data governance | No production corpus or pretraining until source/license/privacy/safety authority is documented in SC3 | Synthetic and explicitly governed fixtures only; production corpus and pretraining remain unauthorized. |
 
 ## Credible alternatives
 
@@ -66,7 +66,8 @@ starting points, not implied authorization.
 
 ## Risks the decision does not remove
 
-- No accelerator hardware or throughput was measured.
+- The approved local GPU has not yet been exercised by TEPEGOZ; no accelerator
+  throughput, memory or stability result is established.
 - Efficient attention, mixed-precision stability, device RNG, async ownership,
   sharded checkpoints, and distributed recovery remain unimplemented.
 - The memory estimates exclude driver/library/allocator/communication overhead.
@@ -74,12 +75,9 @@ starting points, not implied authorization.
 - Hardware availability, pricing, procurement, cloud credentials, and legal
   acceptance are external owner gates.
 
-## Suggested approval statement
+## Recorded approval
 
-> I approve the proposed SCALE-0 CUDA-first architecture in
-> `SCALE0_ARCHITECTURE_OPTIONS.md`, with the decision-table answers recorded in
-> `SCALE0_OWNER_DECISION_REQUEST.md`. This authorizes SC1 single-device backend
-> engineering only. It does not set Release, authorize spending beyond the
-> recorded cap, approve production data or pretraining, or approve SC2-SC4.
-
-Do not use this statement until every UNSET owner answer is resolved.
+The owner approved the CUDA-first SCALE-0 architecture on 2026-11-18 under the
+answers above. This authorizes SC1 single-device engineering only. It does not
+set Release, authorize spending or toolkit installation, approve SC1
+completion, approve production data or pretraining, or approve SC2-SC4.

@@ -250,8 +250,8 @@ be silently changed or folded into the first model implementation.
 | TR3-I | Final end-to-end acceptance | TR3-A-TR3-H | PASS |
 | TR10 | Multi-layer and multi-head capability | TR3 | PASS |
 | TR11 | Tokenizer and production data pipeline | TR10 | PASS (owner-approved; Release unset) |
-| SCALE-0 | Accelerator/distributed scope decision | TR11 approved plus explicit owner scope inputs | READY FOR REVIEW (Approval unset) |
-| SC1 | Accelerator backend | SCALE-0 approved | DEFERRED |
+| SCALE-0 | Accelerator/distributed scope decision | TR11 approved plus explicit owner scope inputs | PASS (owner-approved; Release unset) |
+| SC1 | Accelerator backend | SCALE-0 approved | IN PROGRESS |
 | SC2 | Distributed training and recovery | SC1 | DEFERRED |
 | SC3 | Controlled pretraining and scaling laws | SC2 | DEFERRED |
 | SC4 | Post-training, evaluation and safety | SC3 base model | DEFERRED |
@@ -2160,18 +2160,20 @@ Exit criteria:
 
 This is a mandatory approval gate, not an automatic continuation.
 
-Current status: **READY FOR REVIEW**. CPU profiling, checked memory accounting,
-retention analysis, architecture options, and the owner decision request are
-complete at code evidence commit
-`f78b10a7141a94f379443d2d43c17a439bec6fd9`. The recommended CUDA-first ADR is
-PROPOSED, not accepted. Approval remains UNSET; SC1-SC4 remain blocked.
+Current status: **PASS (owner-approved; Release unset)**. CPU profiling,
+checked memory accounting, retention analysis, architecture options, and the
+owner decision request are complete at evidence commit
+`35214cae8af93173a0c6c0375a826ebfb6b668fb` and hosted run 44313420561. On
+2026-11-18 the owner accepted the bounded CUDA-first ADR and authorized SC1
+single-device engineering on the existing RTX 4060 Laptop GPU at USD 0
+additional spend. SC1 is IN PROGRESS; SC2-SC4 remain deferred.
 
 | SCALE-0 status dimension | State |
 | --- | --- |
 | Evidence implementation | COMPLETE |
 | Local verification | COMPLETE |
-| Architecture decision | PROPOSED |
-| Approval | UNSET |
+| Architecture decision | ACCEPTED |
+| Approval | APPROVED |
 | Release | UNSET |
 
 Evidence and decision documents:
@@ -2192,10 +2194,17 @@ Required inputs:
 - Decision on permitted accelerator APIs, vendor libraries, custom kernels,
   distributed communication library, mixed-precision formats, and build targets.
 
-Exit criterion: an approved architecture decision record defines the scalable
-backend. Until then, claims are limited to the reference C11 transformer.
+Exit criterion: satisfied by the recorded owner answers and accepted
+architecture decision. This authorizes SC1 engineering only; it does not prove
+accelerator execution, approve SC1, set Release, authorize spending or toolkit
+installation, or authorize SC2-SC4.
 
 ### SC1 - Accelerator backend
+
+Current status: **IN PROGRESS**. Initial work is limited to a CPU-build-safe C
+ABI, mock/fault-injection coverage, environment detection, and—only if the
+already installed toolchain is compatible—physical single-device CUDA
+bring-up. No silent CPU fallback is permitted.
 
 - Device abstraction does not leak into model correctness APIs.
 - CPU reference path remains the numerical oracle.
@@ -2298,7 +2307,10 @@ remains unset. TR11 independent-review Implementation and Verification are
 COMPLETE, and the owner approved the documented reference scope on 2026-11-18
 based on commit `53b0cffef62c11ae757f5a6339e7f4ca73a0e876` and hosted run
 <https://github.com/ER404NF/tepegoz/actions/runs/43927558610>. TR11 Release
-remains unset. SCALE-0's evidence package is READY FOR REVIEW: profiling,
-accounting, retention analysis, and a proposed CUDA-first ADR are complete, but
-the owner decisions and Approval remain UNSET. SC1-SC4 remain unapproved and
-were not started.
+remains unset. SCALE-0 evidence and verification are COMPLETE, and the owner
+approved the bounded CUDA-first direction on 2026-11-18 based on commit
+`35214cae8af93173a0c6c0375a826ebfb6b668fb` and hosted run
+<https://github.com/ER404NF/tepegoz/actions/runs/44313420561>. SCALE-0 Release
+remains unset. SC1 is IN PROGRESS under the recorded zero-spend, existing-
+hardware, single-device scope; SC1 Approval and Release remain unset. SC2-SC4
+remain deferred and unapproved.

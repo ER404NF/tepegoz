@@ -2,10 +2,12 @@
 
 ## Status and boundary
 
-SCALE-0 evidence gathering is complete and the decision package is ready for
-owner review. The architecture decision is not approved. This work does not
-authorize SC1 accelerator code, hardware procurement, cloud spend, distributed
-execution, production data, or pretraining.
+SCALE-0 evidence gathering is complete and the owner approved the bounded
+CUDA-first architecture on 2026-11-18. SCALE-0 Release remains unset. SC1
+single-device engineering is authorized on the existing RTX 4060 Laptop GPU
+at USD 0 additional spend. Toolkit installation, hardware procurement, cloud
+spend, distributed execution, production data, pilot training and pretraining
+remain unauthorized.
 
 The CPU reference remains C11, deterministic where already promised, and the
 numerical oracle for every future backend. An approved accelerator may be an
@@ -63,10 +65,9 @@ Hosted matrix evidence is required on the final decision-package commit before
 this package is presented as current. A green matrix validates portability of
 the CPU evidence tools; it is not accelerator evidence.
 
-## Work after owner decision
+## Authorized SC1 sequence
 
-If the owner accepts the recommended CUDA-first option, SC1 should proceed in
-this order:
+SC1 proceeds in this order under the recorded owner limits:
 
 1. Define a backend-neutral C ABI for device discovery, buffers, streams,
    status mapping, and explicit synchronization. Preserve CPU objects and
@@ -90,6 +91,8 @@ must be substituted explicitly in an accepted ADR revision.
 
 ## Stop condition
 
-SCALE-0 stops at owner input. No accelerator backend, distributed runtime, or
-pretraining run begins until the owner answers
-`SCALE0_OWNER_DECISION_REQUEST.md` and explicitly approves the revised ADR.
+SCALE-0 is approved and SC1 may proceed. Stop any branch that requires toolkit
+installation, spending, hardware procurement, production data, a pilot run,
+distributed execution, or binary redistribution and obtain separate owner
+authority. Do not claim SC1 completion without physical device evidence and the
+required 24-hour single-device soak.

@@ -2343,7 +2343,7 @@ SC1-SC4. Accelerator APIs, vendor libraries, distributed communication,
 precision policy, hardware, cost, and legal/data-governance authority remain
 separate SCALE-0 owner decisions.
 
-## SCALE-0 proposed accelerator boundary
+## SCALE-0 accepted accelerator boundary
 
 The measured CPU reference remains the numerical oracle. Checked accounting
 shows that a direct device copy of the current materialized attention layout is
@@ -2353,12 +2353,12 @@ memory-efficient attention implementation, device-owned workspaces, explicit
 asynchronous lifetime/synchronization, and a versioned sharded checkpoint
 successor above TEZT v5's 20M-parameter/256 MiB limits.
 
-The proposed decision is an optional CUDA-first backend behind a C ABI: Linux
-production, Windows single-device development, cuBLASLt/library kernels first,
-FP32 conformance before BF16 storage with FP32 accumulation/master/Adam state,
-and NCCL deferred to SC2. CUDA/C++ translation units would be isolated from the
-C11 CPU reference. Custom fused kernels require a measured library-baseline
-bottleneck and CPU conformance tests.
+The accepted decision is an optional CUDA-first backend behind a C ABI: Linux
+as a future production target, Windows single-device development,
+cuBLASLt/library kernels first, FP32 conformance before BF16 storage with FP32
+accumulation/master/Adam state, and NCCL deferred to SC2. CUDA/C++ translation
+units are isolated from the C11 CPU reference. Custom fused kernels require a
+measured library-baseline bottleneck and CPU conformance tests.
 
 ROCm/HIP is the credible AMD alternative. SYCL offers a broader source model
 but adds C++/plug-in and oneCCL Linux constraints. Vulkan preserves a C host API
@@ -2366,11 +2366,15 @@ and broad device reach but would make TEPEGOZ own substantially more ML kernels
 and has optional rather than universal FP16 support. CPU-only remains the
 correctness baseline, not a data-center-scale solution.
 
-This ADR is PROPOSED. Hardware, vendor/library permission, C++ policy, cost,
-precision, operating systems, collectives, checkpoint migration, and legal/data
-authority are owner decisions. `SCALE0_ARCHITECTURE_OPTIONS.md` records the
-trade-offs and sources; `SCALE0_OWNER_DECISION_REQUEST.md` is the approval
-gate. No accelerator or distributed implementation is authorized yet.
+The owner accepted this ADR on 2026-11-18 with the exact decisions in
+`SCALE0_OWNER_DECISION_REQUEST.md`. SC1 may use the existing RTX 4060 Laptop
+GPU with 8 GB VRAM for bounded bring-up at USD 0 additional spend. Toolkit
+installation, purchases, paid cloud use, production data, pilot training,
+distributed execution, binary redistribution, and SC2-SC4 are not authorized.
+The architecture target is 2,048 tokens and development toward 100M
+parameters, but physical claims remain limited to shapes and contexts actually
+measured on the device. SCALE-0 Release remains unset; the decision begins SC1
+engineering but does not approve SC1.
 
 ## Milestone gates
 

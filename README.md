@@ -34,12 +34,15 @@ short-prompt policy, and so on). See [`docs/ROADMAP.md`](docs/ROADMAP.md) for
 the preserved MLP baseline, the transformer milestone sequence, current status,
 and the acceptance gates for each next stage.
 
-SCALE-0 CPU profiling, checked memory accounting, retention analysis, and a
-proposed accelerator ADR are ready for owner review. SCALE-0 is not approved,
-and no accelerator or distributed backend has been implemented. Run the
-Release `scale_profiler` and `scale_memory_report` executables to reproduce the
-local evidence; see `docs/SCALE0_OWNER_DECISION_REQUEST.md` for the unresolved
-scope, hardware, cost, library, precision, operating-system, and legal gates.
+SCALE-0 CPU profiling, checked memory accounting, retention analysis, and the
+CUDA-first accelerator ADR were owner-approved on 2026-11-18 for bounded SC1
+single-device engineering. The authorized bring-up target is the existing RTX
+4060 Laptop GPU with 8 GB VRAM, using USD 0 additional spend, synthetic or
+governed fixtures, and no CUDA installation without separate confirmation.
+SCALE-0 Release remains unset; SC1 is in progress, not approved or complete,
+and SC2-SC4 remain deferred. Run the Release `scale_profiler` and
+`scale_memory_report` executables to reproduce the CPU evidence; see
+`docs/SCALE0_OWNER_DECISION_REQUEST.md` for the recorded scope and gates.
 
 ## Try It
 
