@@ -2,6 +2,16 @@ cmake_minimum_required(VERSION 3.20)
 
 project(ai_c11_engine C)
 
+execute_process(
+        COMMAND git rev-parse HEAD
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+        OUTPUT_VARIABLE TEPEGOZ_GIT_COMMIT
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        ERROR_QUIET)
+if (NOT TEPEGOZ_GIT_COMMIT)
+    set(TEPEGOZ_GIT_COMMIT "unknown")
+endif()
+
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
@@ -35,6 +45,7 @@ add_library(tepegoz_engine STATIC
         engine/src/ml_transformer_train.c
         engine/src/ml_transformer_checkpoint.c
         engine/src/ml_transformer_infer.c
+        engine/src/ml_scale_accounting.c
 )
 
 target_include_directories(tepegoz_engine PUBLIC
@@ -92,6 +103,28 @@ add_test(NAME dataset_close_failure COMMAND dataset_close_failure)
 add_executable(review_regressions engine/tests/review_regressions.c)
 target_link_libraries(review_regressions PRIVATE tepegoz_engine)
 add_test(NAME review_regressions COMMAND review_regressions)
+add_executable(scale_accounting_tests engine/tests/scale_accounting_tests.c)
+target_link_libraries(scale_accounting_tests PRIVATE tepegoz_engine)
+add_test(NAME scale_accounting_tests COMMAND scale_accounting_tests)
+set_tests_properties(scale_accounting_tests PROPERTIES LABELS "scale0;accounting")
+add_executable(scale_profiler tools/scale_profile.c)
+target_link_libraries(scale_profiler PRIVATE tepegoz_engine)
+target_compile_definitions(scale_profiler PRIVATE
+        TEPEGOZ_PROFILE_COMMIT="${TEPEGOZ_GIT_COMMIT}"
+        TEPEGOZ_PROFILE_BUILD_TYPE="${CMAKE_BUILD_TYPE}")
+if (WIN32)
+    target_link_libraries(scale_profiler PRIVATE psapi)
+endif()
+add_test(NAME scale_profiler_quick COMMAND scale_profiler --quick)
+set_tests_properties(scale_profiler_quick PROPERTIES
+        PASS_REGULAR_EXPRESSION "SCALE0 PROFILE RESULT: PASS"
+        LABELS "scale0;profiling")
+add_executable(scale_memory_report tools/scale_memory_report.c)
+target_link_libraries(scale_memory_report PRIVATE tepegoz_engine)
+add_test(NAME scale_memory_report COMMAND scale_memory_report)
+set_tests_properties(scale_memory_report PROPERTIES
+        PASS_REGULAR_EXPRESSION "SCALE0 MEMORY REPORT RESULT: PASS"
+        LABELS "scale0;accounting")
 add_executable(tokenizer_tests
         engine/tests/tokenizer_tests.c
         engine/src/ml_tokenizer_test.c
@@ -236,6 +269,10 @@ if (MSVC)
     target_compile_options(engine_runner PRIVATE /W4 /WX)
     target_compile_options(dataset_close_failure PRIVATE /W4 /WX)
     target_compile_options(review_regressions PRIVATE /W4 /WX)
+    target_compile_options(scale_accounting_tests PRIVATE /W4 /WX)
+    target_compile_definitions(scale_profiler PRIVATE _CRT_SECURE_NO_WARNINGS)
+    target_compile_options(scale_profiler PRIVATE /W4 /WX)
+    target_compile_options(scale_memory_report PRIVATE /W4 /WX)
     target_compile_options(tokenizer_tests PRIVATE /W4 /WX)
     target_compile_options(tokenizer_decision PRIVATE /W4 /WX)
     target_compile_options(sha256_tests PRIVATE /W4 /WX)
@@ -251,6 +288,9 @@ else()
     target_compile_options(engine_runner PRIVATE -Wall -Wextra -Wpedantic -Werror)
     target_compile_options(dataset_close_failure PRIVATE -Wall -Wextra -Wpedantic -Werror)
     target_compile_options(review_regressions PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    target_compile_options(scale_accounting_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    target_compile_options(scale_profiler PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    target_compile_options(scale_memory_report PRIVATE -Wall -Wextra -Wpedantic -Werror)
     target_compile_options(tokenizer_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
     target_compile_options(tokenizer_decision PRIVATE -Wall -Wextra -Wpedantic -Werror)
     target_compile_options(sha256_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)

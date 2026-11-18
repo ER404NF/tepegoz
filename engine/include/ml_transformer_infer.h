@@ -38,6 +38,16 @@ void ml_transformer_kv_cache_set_empty(ml_transformer_kv_cache* cache);
 int ml_transformer_kv_cache_is_valid(const ml_transformer_kv_cache* cache,
                                      const ml_transformer* model);
 
+/* Exact owned f32 arena required by the current cache, including incremental
+ * scratch. Inputs are validated with the same checked formula as init. The
+ * output is unchanged on failure. */
+ml_status ml_transformer_kv_cache_element_count(
+    const ml_transformer_config* config,
+    size_t* output_count);
+ml_status ml_transformer_kv_cache_byte_size(
+    const ml_transformer_config* config,
+    size_t* output_bytes);
+
 /* Destination must be byte-exact empty. It remains unchanged on failure. */
 ml_status ml_transformer_kv_cache_init(ml_transformer_kv_cache* cache,
                                        const ml_transformer* model);

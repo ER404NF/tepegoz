@@ -121,6 +121,32 @@ static int transformer_kv_cache_storage_count(const ml_transformer_config* confi
     return 1;
 }
 
+ml_status ml_transformer_kv_cache_element_count(
+    const ml_transformer_config* config,
+    size_t* output_count) {
+    size_t count;
+    if (output_count == NULL ||
+        !transformer_kv_cache_storage_count(config, &count)) {
+        return ML_STATUS_INVALID_ARGUMENT;
+    }
+    *output_count = count;
+    return ML_STATUS_OK;
+}
+
+ml_status ml_transformer_kv_cache_byte_size(
+    const ml_transformer_config* config,
+    size_t* output_bytes) {
+    size_t count;
+    size_t bytes;
+    if (output_bytes == NULL ||
+        ml_transformer_kv_cache_element_count(config, &count) != ML_STATUS_OK ||
+        !transformer_checked_mul(count, sizeof(f32), &bytes)) {
+        return ML_STATUS_INVALID_ARGUMENT;
+    }
+    *output_bytes = bytes;
+    return ML_STATUS_OK;
+}
+
 void ml_transformer_kv_cache_set_empty(ml_transformer_kv_cache* cache) {
     if (cache != NULL) memset(cache, 0, sizeof(*cache));
 }
