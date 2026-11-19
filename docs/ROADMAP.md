@@ -2206,6 +2206,20 @@ ABI, mock/fault-injection coverage, environment detection, and—only if the
 already installed toolchain is compatible—physical single-device CUDA
 bring-up. No silent CPU fallback is permitted.
 
+First verified bounded step: the CPU-only-default `ml_backend` C ABI now
+provides explicit CPU/CUDA/mock enumeration and selection, identity and FP32/
+FP16/BF16 capability queries, overflow-checked buffer sizing, owned allocation/
+free, bounds-checked H2D/D2H copies, explicit synchronization, status mapping,
+and deterministic allocation/copy/synchronization faults. Failed CUDA requests
+and failed D2H operations preserve outputs; CUDA never falls back to CPU.
+Fresh strict-warning local Debug and Release suites pass 23/23. The audited
+host has an RTX 4060 Laptop GPU and compatible driver visibility but no CUDA
+Toolkit, `nvcc`, cuBLASLt development files, complete launchable MSVC C++
+environment, or Windows SDK, so physical work is stopped at that external
+prerequisite. This evidence does not complete or approve SC1. See
+`SC1_EXECUTION_PLAN.md`, `SC1_ENVIRONMENT_REPORT.md`, and
+`SC1_BACKEND_ABI.md`.
+
 - Device abstraction does not leak into model correctness APIs.
 - CPU reference path remains the numerical oracle.
 - Accelerated matmul, attention, normalization, optimizer and embedding kernels.

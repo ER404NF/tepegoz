@@ -1,0 +1,178 @@
+#ifndef ML_BACKEND_H
+#define ML_BACKEND_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "ml_status.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define ML_BACKEND_DEVICE_NAME_CAPACITY 128u
+
+typedef enum {
+    ML_BACKEND_KIND_CPU = 0,
+    ML_BACKEND_KIND_CUDA = 1,
+    ML_BACKEND_KIND_MOCK = 2
+} ml_backend_kind;
+
+typedef enum {
+    ML_BACKEND_STATUS_OK = 0,
+    ML_BACKEND_STATUS_ERROR = 1,
+    ML_BACKEND_STATUS_INVALID_ARGUMENT = 2,
+    ML_BACKEND_STATUS_INVALID_STATE = 3,
+    ML_BACKEND_STATUS_UNAVAILABLE = 4,
+    ML_BACKEND_STATUS_OUT_OF_MEMORY = 5,
+    ML_BACKEND_STATUS_OVERFLOW = 6,
+    ML_BACKEND_STATUS_INVALID_DEVICE = 7,
+    ML_BACKEND_STATUS_COPY_FAILED = 8,
+    ML_BACKEND_STATUS_SYNCHRONIZATION_FAILED = 9,
+    ML_BACKEND_STATUS_DEVICE_ERROR = 10
+} ml_backend_status;
+
+typedef enum {
+    ML_BACKEND_PRECISION_FP32 = 1u << 0,
+    ML_BACKEND_PRECISION_FP16 = 1u << 1,
+    ML_BACKEND_PRECISION_BF16 = 1u << 2
+} ml_backend_precision;
+
+typedef enum {
+    ML_BACKEND_MOCK_FAIL_ALLOCATION = 0,
+    ML_BACKEND_MOCK_FAIL_HOST_TO_DEVICE = 1,
+    ML_BACKEND_MOCK_FAIL_DEVICE_TO_HOST = 2,
+    ML_BACKEND_MOCK_FAIL_SYNCHRONIZE = 3
+} ml_backend_mock_operation;
+
+typedef struct {
+    ml_backend_kind kind;
+    int device_index;
+    char name[ML_BACKEND_DEVICE_NAME_CAPACITY];
+    size_t total_memory_bytes;
+    int compute_capability_major;
+    int compute_capability_minor;
+    uint32_t precision_flags;
+} ml_backend_device_info;
+
+/*
+ * Publicly sized C handle for this ABI revision. Its fields are private to the
+ * backend implementation. Call ml_backend_empty before first use and do not
+ * copy or move a live handle. CPU and mock handles own no external runtime
+ * context; an optional accelerator may own context through _context.
+ */
+typedef struct {
+    const void* _operations;
+    void* _context;
+    size_t _live_allocations;
+    uint64_t _magic;
+    int _device_index;
+    int _kind;
+    uint32_t _precision_flags;
+    size_t _total_memory_bytes;
+    int _compute_capability_major;
+    int _compute_capability_minor;
+    char _name[ML_BACKEND_DEVICE_NAME_CAPACITY];
+    int _mock_fail_operation;
+    size_t _mock_fail_occurrence;
+    size_t _mock_operation_counts[4];
+} ml_backend;
+
+/*
+ * A buffer is owned by exactly one live backend handle. Call
+ * ml_device_buffer_empty before first use. Successful free returns the buffer
+ * to the empty state; freeing an already-empty buffer is a safe no-op.
+ */
+typedef struct {
+    void* _handle;
+    size_t size_bytes;
+    const ml_backend* _owner;
+    uint64_t _magic;
+} ml_device_buffer;
+
+const char* ml_backend_status_to_string(ml_backend_status status);
+ml_status ml_backend_status_to_ml_status(ml_backend_status status);
+
+void ml_backend_empty(ml_backend* backend);
+int ml_backend_is_empty(const ml_backend* backend);
+int ml_backend_is_valid(const ml_backend* backend);
+
+/*
+ * Initialize an explicit backend and device. The destination must be empty.
+ * Failure preserves it byte-for-byte. Requesting CUDA never falls back to CPU.
+ */
+ml_backend_status ml_backend_init(ml_backend* backend,
+                                  ml_backend_kind kind,
+                                  int device_index);
+
+/*
+ * Release a backend with no live buffers. Empty handles may be released
+ * repeatedly. A live buffer makes release fail while preserving the backend.
+ */
+ml_backend_status ml_backend_free(ml_backend* backend);
+
+/* Enumeration preserves caller outputs on every failure. */
+ml_backend_status ml_backend_device_count(ml_backend_kind kind,
+                                          size_t* out_count);
+ml_backend_status ml_backend_device_info_at(ml_backend_kind kind,
+                                            int device_index,
+                                            ml_backend_device_info* out_info);
+ml_backend_status ml_backend_identity(const ml_backend* backend,
+                                      ml_backend_device_info* out_info);
+
+ml_backend_status ml_backend_supports_precision(
+    const ml_backend* backend,
+    ml_backend_precision precision,
+    int* out_supported);
+
+/* Checked count * element-size calculation; zero count is valid. */
+ml_backend_status ml_backend_buffer_size(size_t element_count,
+                                         size_t element_size,
+                                         size_t* out_size_bytes);
+
+void ml_device_buffer_empty(ml_device_buffer* buffer);
+int ml_device_buffer_is_empty(const ml_device_buffer* buffer);
+int ml_device_buffer_is_valid(const ml_device_buffer* buffer);
+
+/* Allocation requires an empty destination and nonzero size. */
+ml_backend_status ml_device_buffer_alloc(ml_backend* backend,
+                                         size_t size_bytes,
+                                         ml_device_buffer* out_buffer);
+ml_backend_status ml_device_buffer_free(ml_backend* backend,
+                                        ml_device_buffer* buffer);
+
+/*
+ * Copies are bounds checked. Zero-byte copies are no-ops and accept a null
+ * host pointer. Device-to-host failure preserves the host destination.
+ */
+ml_backend_status ml_backend_copy_to_device(
+    ml_backend* backend,
+    ml_device_buffer* destination,
+    size_t destination_offset,
+    const void* source,
+    size_t size_bytes);
+ml_backend_status ml_backend_copy_to_host(
+    ml_backend* backend,
+    void* destination,
+    const ml_device_buffer* source,
+    size_t source_offset,
+    size_t size_bytes);
+
+/* CPU synchronization is a successful no-op. */
+ml_backend_status ml_backend_synchronize(ml_backend* backend);
+
+/*
+ * Deterministic mock fault seam. occurrence is one-based and counts only the
+ * selected operation. Setting or resetting a fault does not affect buffers.
+ */
+ml_backend_status ml_backend_mock_set_fault(
+    ml_backend* backend,
+    ml_backend_mock_operation operation,
+    size_t occurrence);
+ml_backend_status ml_backend_mock_reset_faults(ml_backend* backend);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

@@ -2,6 +2,32 @@ cmake_minimum_required(VERSION 3.20)
 
 project(ai_c11_engine C)
 
+option(TEPEGOZ_ENABLE_CUDA
+       "Build the optional CUDA backend (disabled for CPU-only builds)"
+       OFF)
+
+if (TEPEGOZ_ENABLE_CUDA)
+    include(CheckLanguage)
+    check_language(CUDA)
+    if (NOT CMAKE_CUDA_COMPILER)
+        message(FATAL_ERROR
+                "TEPEGOZ_ENABLE_CUDA=ON requires an NVIDIA CUDA Toolkit "
+                "installation with nvcc available to CMake. The CPU-only "
+                "build remains available with TEPEGOZ_ENABLE_CUDA=OFF.")
+    endif()
+    enable_language(CUDA)
+    find_package(CUDAToolkit REQUIRED)
+    if (NOT TARGET CUDA::cudart OR NOT TARGET CUDA::cublasLt)
+        message(FATAL_ERROR
+                "TEPEGOZ_ENABLE_CUDA=ON requires CUDA Runtime and cuBLASLt "
+                "development targets from the CUDA Toolkit.")
+    endif()
+    message(FATAL_ERROR
+            "CUDA prerequisites were found, but the SC1 CUDA runtime adapter "
+            "is not implemented in this CPU/mock boundary checkpoint. "
+            "Refusing to build a silent CPU fallback.")
+endif()
+
 execute_process(
         COMMAND git rev-parse HEAD
         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
@@ -46,6 +72,8 @@ add_library(tepegoz_engine STATIC
         engine/src/ml_transformer_checkpoint.c
         engine/src/ml_transformer_infer.c
         engine/src/ml_scale_accounting.c
+        engine/src/ml_backend.c
+        engine/src/ml_backend_cuda_stub.c
 )
 
 target_include_directories(tepegoz_engine PUBLIC
@@ -125,6 +153,10 @@ add_test(NAME scale_memory_report COMMAND scale_memory_report)
 set_tests_properties(scale_memory_report PROPERTIES
         PASS_REGULAR_EXPRESSION "SCALE0 MEMORY REPORT RESULT: PASS"
         LABELS "scale0;accounting")
+add_executable(backend_tests engine/tests/backend_tests.c)
+target_link_libraries(backend_tests PRIVATE tepegoz_engine)
+add_test(NAME backend_tests COMMAND backend_tests)
+set_tests_properties(backend_tests PROPERTIES LABELS "backend;sc1")
 add_executable(tokenizer_tests
         engine/tests/tokenizer_tests.c
         engine/src/ml_tokenizer_test.c
@@ -273,6 +305,7 @@ if (MSVC)
     target_compile_definitions(scale_profiler PRIVATE _CRT_SECURE_NO_WARNINGS)
     target_compile_options(scale_profiler PRIVATE /W4 /WX)
     target_compile_options(scale_memory_report PRIVATE /W4 /WX)
+    target_compile_options(backend_tests PRIVATE /W4 /WX)
     target_compile_options(tokenizer_tests PRIVATE /W4 /WX)
     target_compile_options(tokenizer_decision PRIVATE /W4 /WX)
     target_compile_options(sha256_tests PRIVATE /W4 /WX)
@@ -291,6 +324,7 @@ else()
     target_compile_options(scale_accounting_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
     target_compile_options(scale_profiler PRIVATE -Wall -Wextra -Wpedantic -Werror)
     target_compile_options(scale_memory_report PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    target_compile_options(backend_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
     target_compile_options(tokenizer_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
     target_compile_options(tokenizer_decision PRIVATE -Wall -Wextra -Wpedantic -Werror)
     target_compile_options(sha256_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)

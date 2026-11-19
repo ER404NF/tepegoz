@@ -1,0 +1,32 @@
+#ifndef ML_BACKEND_INTERNAL_H
+#define ML_BACKEND_INTERNAL_H
+
+#include "ml_backend.h"
+
+typedef struct {
+    ml_backend_status (*allocate)(ml_backend* backend,
+                                  size_t size_bytes,
+                                  void** out_handle);
+    ml_backend_status (*release)(ml_backend* backend, void* handle);
+    ml_backend_status (*copy_to_device)(ml_backend* backend,
+                                        void* destination,
+                                        size_t destination_offset,
+                                        const void* source,
+                                        size_t size_bytes);
+    ml_backend_status (*copy_to_host)(ml_backend* backend,
+                                      void* destination,
+                                      const void* source,
+                                      size_t source_offset,
+                                      size_t size_bytes);
+    ml_backend_status (*synchronize)(ml_backend* backend);
+    void (*destroy)(ml_backend* backend);
+} ml_backend_operations;
+
+ml_backend_status ml_backend_cuda_device_count(size_t* out_count);
+ml_backend_status ml_backend_cuda_device_info(
+    int device_index,
+    ml_backend_device_info* out_info);
+ml_backend_status ml_backend_cuda_init(ml_backend* staged_backend,
+                                       int device_index);
+
+#endif

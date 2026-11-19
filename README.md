@@ -44,6 +44,15 @@ and SC2-SC4 remain deferred. Run the Release `scale_profiler` and
 `scale_memory_report` executables to reproduce the CPU evidence; see
 `docs/SCALE0_OWNER_DECISION_REQUEST.md` for the recorded scope and gates.
 
+SC1 Phase 1 now has a CPU-only-default backend C ABI and deterministic mock
+fault backend. The boundary covers explicit backend selection, identity and
+precision queries, checked buffer sizing, owned allocation/free, bounded
+H2D/D2H copies, synchronization, and failure preservation. CUDA remains
+unavailable on the audited host because the Toolkit and complete host SDK are
+not installed; requesting it never falls back to CPU. See
+`docs/SC1_EXECUTION_PLAN.md`, `docs/SC1_ENVIRONMENT_REPORT.md`, and
+`docs/SC1_BACKEND_ABI.md`. This is bounded progress, not SC1 approval.
+
 ## Try It
 
 ```bash

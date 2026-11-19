@@ -2376,6 +2376,33 @@ parameters, but physical claims remain limited to shapes and contexts actually
 measured on the device. SCALE-0 Release remains unset; the decision begins SC1
 engineering but does not approve SC1.
 
+## SC1 backend boundary revision 1
+
+The first SC1 boundary is intentionally below tensors and model operations.
+`ml_backend.h` is a CUDA-free C11 interface for explicit device enumeration and
+selection, backend identity/capabilities, checked buffer sizing, allocation,
+ownership, H2D/D2H copies, and synchronization. CPU is the default build. A
+CPU-only CUDA stub returns `UNAVAILABLE` without modifying outputs or silently
+selecting CPU. The deterministic mock backend injects allocation, copy, and
+synchronization failures so transactional contracts are exercised before a
+vendor runtime exists.
+
+Buffers are owned by the exact address of one live backend handle. Live handles
+cannot be copied or moved, backends cannot be destroyed with live buffers, and
+successful destruction returns handles to an exact empty state. Copy bounds
+use subtraction after proving the offset is in range. D2H uses staging so any
+backend failure preserves the caller destination. These choices favor clear
+ownership and testability over asynchronous performance; streams, events, and
+device-owned workspaces remain a later ABI revision.
+
+`TEPEGOZ_ENABLE_CUDA` is explicitly opt-in. Missing `nvcc`, CUDA Runtime, or
+cuBLASLt development targets stop configuration. The audited host lacks those
+prerequisites and a complete launchable MSVC C++/Windows SDK environment, so
+the real CUDA adapter and all physical-device claims remain blocked. The build
+also refuses a prerequisite-present configuration until the adapter exists,
+preventing an incomplete accelerator build from masquerading as supported.
+See `SC1_BACKEND_ABI.md` and `SC1_ENVIRONMENT_REPORT.md`.
+
 ## Milestone gates
 
 `ml_milestone_gate.c` prints a PASS/FAIL report per milestone. Each gate
