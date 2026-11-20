@@ -1,11 +1,14 @@
 #include "ml_backend.h"
 
+#include <limits.h>
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "ml_backend_internal.h"
+#include "top_tensor.h"
 
 static int ml_backend_kind_is_valid(ml_backend_kind kind) {
     return kind == ML_BACKEND_KIND_CPU || kind == ML_BACKEND_KIND_CUDA ||
@@ -21,7 +24,7 @@ static int ml_backend_precision_is_valid(ml_backend_precision precision) {
 static int ml_backend_mock_operation_is_valid(
     ml_backend_mock_operation operation) {
     return operation >= ML_BACKEND_MOCK_FAIL_ALLOCATION &&
-           operation <= ML_BACKEND_MOCK_FAIL_GEMM;
+           operation <= ML_BACKEND_MOCK_FAIL_LAYERNORM_BACKWARD;
 }
 
 const char* ml_backend_status_to_string(ml_backend_status status) {
@@ -182,6 +185,155 @@ static ml_backend_status ml_host_gemm_f32(ml_backend* backend,
     return ML_BACKEND_STATUS_OK;
 }
 
+static ml_backend_status ml_host_model_status(ml_status status) {
+    switch (status) {
+        case ML_STATUS_OK: return ML_BACKEND_STATUS_OK;
+        case ML_STATUS_INVALID_ARGUMENT:
+            return ML_BACKEND_STATUS_INVALID_ARGUMENT;
+        case ML_STATUS_INVALID_STATE:
+            return ML_BACKEND_STATUS_INVALID_STATE;
+        case ML_STATUS_ERROR:
+        default:
+            return ML_BACKEND_STATUS_OUT_OF_MEMORY;
+    }
+}
+
+static ml_backend_status ml_host_embedding_lookup_f32(
+    ml_backend* backend,
+    const void* table_handle,
+    const void* indices_handle,
+    ml_device_buffer* out,
+    size_t table_rows,
+    size_t width,
+    size_t index_count) {
+    void* staged = NULL;
+    const size_t out_bytes = index_count * width * sizeof(float);
+    mat_t table = {(float*)table_handle, (int)table_rows, (int)width};
+    mat_t staged_out = {NULL, (int)index_count, (int)width};
+    ml_backend_status status;
+    if (ml_backend_mock_should_fail(
+            backend, ML_BACKEND_MOCK_FAIL_EMBEDDING_LOOKUP))
+        return ML_BACKEND_STATUS_DEVICE_ERROR;
+    status = ml_host_allocate(backend, out_bytes, &staged);
+    if (status != ML_BACKEND_STATUS_OK) return status;
+    staged_out.data = (float*)staged;
+    status = ml_host_model_status(mat_embedding_lookup(
+        staged_out,
+        table,
+        (const uint8_t*)indices_handle,
+        index_count));
+    if (status == ML_BACKEND_STATUS_OK)
+        memcpy(out->_handle, staged, out_bytes);
+    free(staged);
+    return status;
+}
+
+static ml_backend_status ml_host_embedding_backward_f32(
+    ml_backend* backend,
+    ml_device_buffer* d_table,
+    const void* indices_handle,
+    const void* d_out_handle,
+    size_t table_rows,
+    size_t width,
+    size_t index_count) {
+    void* staged = NULL;
+    const size_t table_bytes = table_rows * width * sizeof(float);
+    mat_t staged_table = {NULL, (int)table_rows, (int)width};
+    mat_t d_out = {(float*)d_out_handle, (int)index_count, (int)width};
+    ml_backend_status status;
+    if (ml_backend_mock_should_fail(
+            backend, ML_BACKEND_MOCK_FAIL_EMBEDDING_BACKWARD))
+        return ML_BACKEND_STATUS_DEVICE_ERROR;
+    status = ml_host_allocate(backend, table_bytes, &staged);
+    if (status != ML_BACKEND_STATUS_OK) return status;
+    memcpy(staged, d_table->_handle, table_bytes);
+    staged_table.data = (float*)staged;
+    status = ml_host_model_status(mat_embedding_backward(
+        staged_table,
+        (const uint8_t*)indices_handle,
+        index_count,
+        d_out));
+    if (status == ML_BACKEND_STATUS_OK)
+        memcpy(d_table->_handle, staged, table_bytes);
+    free(staged);
+    return status;
+}
+
+static ml_backend_status ml_host_layernorm_f32(
+    ml_backend* backend,
+    const void* x_handle,
+    const void* gamma_handle,
+    const void* beta_handle,
+    ml_device_buffer* out,
+    size_t rows,
+    size_t columns,
+    float epsilon) {
+    void* staged = NULL;
+    const size_t matrix_bytes = rows * columns * sizeof(float);
+    mat_t x = {(float*)x_handle, (int)rows, (int)columns};
+    mat_t staged_out = {NULL, (int)rows, (int)columns};
+    ml_backend_status status;
+    if (ml_backend_mock_should_fail(
+            backend, ML_BACKEND_MOCK_FAIL_LAYERNORM_FORWARD))
+        return ML_BACKEND_STATUS_DEVICE_ERROR;
+    status = ml_host_allocate(backend, matrix_bytes, &staged);
+    if (status != ML_BACKEND_STATUS_OK) return status;
+    staged_out.data = (float*)staged;
+    status = ml_host_model_status(mat_layernorm_rowwise(
+        staged_out,
+        x,
+        (const float*)gamma_handle,
+        (const float*)beta_handle,
+        epsilon));
+    if (status == ML_BACKEND_STATUS_OK)
+        memcpy(out->_handle, staged, matrix_bytes);
+    free(staged);
+    return status;
+}
+
+static ml_backend_status ml_host_layernorm_backward_f32(
+    ml_backend* backend,
+    const void* x_handle,
+    const void* gamma_handle,
+    const void* dy_handle,
+    ml_device_buffer* packed_out,
+    size_t rows,
+    size_t columns,
+    float epsilon) {
+    void* staged = NULL;
+    size_t dgamma_offset;
+    size_t dbeta_offset;
+    size_t total_bytes;
+    mat_t x = {(float*)x_handle, (int)rows, (int)columns};
+    mat_t dy = {(float*)dy_handle, (int)rows, (int)columns};
+    mat_t dx = {NULL, (int)rows, (int)columns};
+    ml_backend_status status;
+    if (ml_backend_mock_should_fail(
+            backend, ML_BACKEND_MOCK_FAIL_LAYERNORM_BACKWARD))
+        return ML_BACKEND_STATUS_DEVICE_ERROR;
+    status = ml_backend_layernorm_backward_layout(rows,
+                                                   columns,
+                                                   &dgamma_offset,
+                                                   &dbeta_offset,
+                                                   &total_bytes);
+    if (status != ML_BACKEND_STATUS_OK) return status;
+    status = ml_host_allocate(backend, total_bytes, &staged);
+    if (status != ML_BACKEND_STATUS_OK) return status;
+    dx.data = (float*)staged;
+    status = ml_host_model_status(mat_layernorm_rowwise_backward(
+        dx,
+        (float*)((unsigned char*)staged + dgamma_offset),
+        (float*)((unsigned char*)staged + dbeta_offset),
+        x,
+        (const float*)gamma_handle,
+        dy,
+        epsilon));
+    if (status == ML_BACKEND_STATUS_OK)
+        memcpy(packed_out->_handle, staged, total_bytes);
+    free(staged);
+    return status;
+}
+
 static void ml_host_destroy(ml_backend* backend) {
     (void)backend;
 }
@@ -193,6 +345,10 @@ static const ml_backend_operations g_host_operations = {
     ml_host_copy_to_host,
     ml_host_synchronize,
     ml_host_gemm_f32,
+    ml_host_embedding_lookup_f32,
+    ml_host_embedding_backward_f32,
+    ml_host_layernorm_f32,
+    ml_host_layernorm_backward_f32,
     ml_host_destroy
 };
 
@@ -527,6 +683,235 @@ ml_backend_status ml_backend_gemm_f32(
                                 m,
                                 n,
                                 k);
+}
+
+static ml_backend_status ml_backend_matrix_size(size_t rows,
+                                                 size_t columns,
+                                                 size_t* out_size) {
+    size_t count;
+    if (rows == 0u || columns == 0u)
+        return ML_BACKEND_STATUS_INVALID_ARGUMENT;
+    if (rows > (size_t)INT_MAX || columns > (size_t)INT_MAX)
+        return ML_BACKEND_STATUS_OVERFLOW;
+    if (rows > SIZE_MAX / columns) return ML_BACKEND_STATUS_OVERFLOW;
+    count = rows * columns;
+    return ml_backend_buffer_size(count, sizeof(float), out_size);
+}
+
+static ml_backend_status ml_backend_validate_owned_buffer(
+    const ml_backend* backend,
+    const ml_device_buffer* buffer,
+    size_t required_size) {
+    if (!ml_device_buffer_is_valid(buffer) || buffer->_owner != backend)
+        return ML_BACKEND_STATUS_INVALID_STATE;
+    if (buffer->size_bytes < required_size)
+        return ML_BACKEND_STATUS_INVALID_ARGUMENT;
+    return ML_BACKEND_STATUS_OK;
+}
+
+ml_backend_status ml_backend_embedding_lookup_f32(
+    ml_backend* backend,
+    const ml_device_buffer* table,
+    const ml_device_buffer* indices,
+    ml_device_buffer* out,
+    size_t table_rows,
+    size_t width,
+    size_t index_count) {
+    const ml_backend_operations* operations;
+    size_t table_bytes;
+    size_t out_bytes;
+    ml_backend_status status;
+    if (table_rows == 0u || table_rows > 256u || index_count == 0u)
+        return ML_BACKEND_STATUS_INVALID_ARGUMENT;
+    if (!ml_backend_is_valid(backend)) return ML_BACKEND_STATUS_INVALID_STATE;
+    status = ml_backend_matrix_size(table_rows, width, &table_bytes);
+    if (status != ML_BACKEND_STATUS_OK) return status;
+    status = ml_backend_matrix_size(index_count, width, &out_bytes);
+    if (status != ML_BACKEND_STATUS_OK) return status;
+    status = ml_backend_validate_owned_buffer(backend, table, table_bytes);
+    if (status != ML_BACKEND_STATUS_OK) return status;
+    status = ml_backend_validate_owned_buffer(backend, indices, index_count);
+    if (status != ML_BACKEND_STATUS_OK) return status;
+    status = ml_backend_validate_owned_buffer(backend, out, out_bytes);
+    if (status != ML_BACKEND_STATUS_OK) return status;
+    if (out->_handle == table->_handle || out->_handle == indices->_handle)
+        return ML_BACKEND_STATUS_INVALID_ARGUMENT;
+    operations = (const ml_backend_operations*)backend->_operations;
+    return operations->embedding_lookup_f32(backend,
+                                             table->_handle,
+                                             indices->_handle,
+                                             out,
+                                             table_rows,
+                                             width,
+                                             index_count);
+}
+
+ml_backend_status ml_backend_embedding_backward_f32(
+    ml_backend* backend,
+    ml_device_buffer* d_table,
+    const ml_device_buffer* indices,
+    const ml_device_buffer* d_out,
+    size_t table_rows,
+    size_t width,
+    size_t index_count) {
+    const ml_backend_operations* operations;
+    size_t table_bytes;
+    size_t d_out_bytes;
+    ml_backend_status status;
+    if (table_rows == 0u || table_rows > 256u || index_count == 0u)
+        return ML_BACKEND_STATUS_INVALID_ARGUMENT;
+    if (!ml_backend_is_valid(backend)) return ML_BACKEND_STATUS_INVALID_STATE;
+    status = ml_backend_matrix_size(table_rows, width, &table_bytes);
+    if (status != ML_BACKEND_STATUS_OK) return status;
+    status = ml_backend_matrix_size(index_count, width, &d_out_bytes);
+    if (status != ML_BACKEND_STATUS_OK) return status;
+    status = ml_backend_validate_owned_buffer(backend, d_table, table_bytes);
+    if (status != ML_BACKEND_STATUS_OK) return status;
+    status = ml_backend_validate_owned_buffer(backend, indices, index_count);
+    if (status != ML_BACKEND_STATUS_OK) return status;
+    status = ml_backend_validate_owned_buffer(backend, d_out, d_out_bytes);
+    if (status != ML_BACKEND_STATUS_OK) return status;
+    if (d_table->_handle == indices->_handle ||
+        d_table->_handle == d_out->_handle)
+        return ML_BACKEND_STATUS_INVALID_ARGUMENT;
+    operations = (const ml_backend_operations*)backend->_operations;
+    return operations->embedding_backward_f32(backend,
+                                               d_table,
+                                               indices->_handle,
+                                               d_out->_handle,
+                                               table_rows,
+                                               width,
+                                               index_count);
+}
+
+ml_backend_status ml_backend_layernorm_f32(
+    ml_backend* backend,
+    const ml_device_buffer* x,
+    const ml_device_buffer* gamma,
+    const ml_device_buffer* beta,
+    ml_device_buffer* out,
+    size_t rows,
+    size_t columns,
+    float epsilon) {
+    const ml_backend_operations* operations;
+    size_t matrix_bytes;
+    size_t feature_bytes;
+    ml_backend_status status;
+    if (!isfinite((double)epsilon) || !(epsilon > 0.0f))
+        return ML_BACKEND_STATUS_INVALID_ARGUMENT;
+    if (!ml_backend_is_valid(backend)) return ML_BACKEND_STATUS_INVALID_STATE;
+    status = ml_backend_matrix_size(rows, columns, &matrix_bytes);
+    if (status != ML_BACKEND_STATUS_OK) return status;
+    status = ml_backend_buffer_size(columns, sizeof(float), &feature_bytes);
+    if (status != ML_BACKEND_STATUS_OK) return status;
+    status = ml_backend_validate_owned_buffer(backend, x, matrix_bytes);
+    if (status != ML_BACKEND_STATUS_OK) return status;
+    status = ml_backend_validate_owned_buffer(backend, gamma, feature_bytes);
+    if (status != ML_BACKEND_STATUS_OK) return status;
+    status = ml_backend_validate_owned_buffer(backend, beta, feature_bytes);
+    if (status != ML_BACKEND_STATUS_OK) return status;
+    status = ml_backend_validate_owned_buffer(backend, out, matrix_bytes);
+    if (status != ML_BACKEND_STATUS_OK) return status;
+    if (out->_handle == x->_handle || out->_handle == gamma->_handle ||
+        out->_handle == beta->_handle)
+        return ML_BACKEND_STATUS_INVALID_ARGUMENT;
+    operations = (const ml_backend_operations*)backend->_operations;
+    return operations->layernorm_f32(backend,
+                                     x->_handle,
+                                     gamma->_handle,
+                                     beta->_handle,
+                                     out,
+                                     rows,
+                                     columns,
+                                     epsilon);
+}
+
+ml_backend_status ml_backend_layernorm_backward_layout(
+    size_t rows,
+    size_t columns,
+    size_t* out_dgamma_offset_bytes,
+    size_t* out_dbeta_offset_bytes,
+    size_t* out_total_size_bytes) {
+    size_t matrix_bytes;
+    size_t feature_bytes;
+    size_t dgamma_offset;
+    size_t dbeta_offset;
+    size_t total_bytes;
+    ml_backend_status status;
+    if (out_dgamma_offset_bytes == NULL || out_dbeta_offset_bytes == NULL ||
+        out_total_size_bytes == NULL)
+        return ML_BACKEND_STATUS_INVALID_ARGUMENT;
+    if (out_dgamma_offset_bytes == out_dbeta_offset_bytes ||
+        out_dgamma_offset_bytes == out_total_size_bytes ||
+        out_dbeta_offset_bytes == out_total_size_bytes)
+        return ML_BACKEND_STATUS_INVALID_ARGUMENT;
+    status = ml_backend_matrix_size(rows, columns, &matrix_bytes);
+    if (status != ML_BACKEND_STATUS_OK) return status;
+    status = ml_backend_buffer_size(columns, sizeof(float), &feature_bytes);
+    if (status != ML_BACKEND_STATUS_OK) return status;
+    if (matrix_bytes > SIZE_MAX - feature_bytes)
+        return ML_BACKEND_STATUS_OVERFLOW;
+    dgamma_offset = matrix_bytes;
+    dbeta_offset = dgamma_offset + feature_bytes;
+    if (dbeta_offset > SIZE_MAX - feature_bytes)
+        return ML_BACKEND_STATUS_OVERFLOW;
+    total_bytes = dbeta_offset + feature_bytes;
+    *out_dgamma_offset_bytes = dgamma_offset;
+    *out_dbeta_offset_bytes = dbeta_offset;
+    *out_total_size_bytes = total_bytes;
+    return ML_BACKEND_STATUS_OK;
+}
+
+ml_backend_status ml_backend_layernorm_backward_f32(
+    ml_backend* backend,
+    const ml_device_buffer* x,
+    const ml_device_buffer* gamma,
+    const ml_device_buffer* dy,
+    ml_device_buffer* packed_out,
+    size_t rows,
+    size_t columns,
+    float epsilon) {
+    const ml_backend_operations* operations;
+    size_t matrix_bytes;
+    size_t feature_bytes;
+    size_t dgamma_offset;
+    size_t dbeta_offset;
+    size_t total_bytes;
+    ml_backend_status status;
+    if (!isfinite((double)epsilon) || !(epsilon > 0.0f))
+        return ML_BACKEND_STATUS_INVALID_ARGUMENT;
+    if (!ml_backend_is_valid(backend)) return ML_BACKEND_STATUS_INVALID_STATE;
+    status = ml_backend_layernorm_backward_layout(rows,
+                                                   columns,
+                                                   &dgamma_offset,
+                                                   &dbeta_offset,
+                                                   &total_bytes);
+    if (status != ML_BACKEND_STATUS_OK) return status;
+    matrix_bytes = dgamma_offset;
+    feature_bytes = dbeta_offset - dgamma_offset;
+    status = ml_backend_validate_owned_buffer(backend, x, matrix_bytes);
+    if (status != ML_BACKEND_STATUS_OK) return status;
+    status = ml_backend_validate_owned_buffer(backend, gamma, feature_bytes);
+    if (status != ML_BACKEND_STATUS_OK) return status;
+    status = ml_backend_validate_owned_buffer(backend, dy, matrix_bytes);
+    if (status != ML_BACKEND_STATUS_OK) return status;
+    status = ml_backend_validate_owned_buffer(backend,
+                                               packed_out,
+                                               total_bytes);
+    if (status != ML_BACKEND_STATUS_OK) return status;
+    if (packed_out->_handle == x->_handle ||
+        packed_out->_handle == gamma->_handle ||
+        packed_out->_handle == dy->_handle)
+        return ML_BACKEND_STATUS_INVALID_ARGUMENT;
+    operations = (const ml_backend_operations*)backend->_operations;
+    return operations->layernorm_backward_f32(backend,
+                                              x->_handle,
+                                              gamma->_handle,
+                                              dy->_handle,
+                                              packed_out,
+                                              rows,
+                                              columns,
+                                              epsilon);
 }
 
 ml_backend_status ml_backend_mock_set_fault(

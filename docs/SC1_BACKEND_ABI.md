@@ -4,10 +4,10 @@
 
 `engine/include/ml_backend.h` is the first backend-neutral C11 boundary for
 SC1. It covers identity, capability queries, checked buffer sizes, buffer
-lifetime, host/device copies, synchronization, row-major FP32 GEMM, and
-deterministic fault injection. It does not yet expose tensors, streams,
-general kernels, model operations, asynchronous execution, mixed precision,
-or checkpoint encoding.
+lifetime, host/device copies, synchronization, row-major FP32 GEMM, byte
+embedding gather/scatter-add, row-wise LayerNorm forward/backward, and
+deterministic fault injection. It does not yet expose general tensor views,
+streams, asynchronous execution, mixed precision, or checkpoint encoding.
 
 The public header contains no CUDA, cuBLASLt, C++, driver, or operating-system
 types. The default build links a CUDA stub that returns `UNAVAILABLE` and
@@ -92,6 +92,41 @@ commit. The physical conformance bounds are absolute `1e-5` plus relative
 `1e-5`; these are correctness tolerances, not a claim of cross-device bitwise
 GEMM identity.
 
+If an output buffer is larger than the required result prefix, transactional
+staging preserves the buffer's full allocation and unchanged tail. A successful
+operation overwrites only the documented result bytes; a later operation may
+therefore continue to rely on the public `size_bytes` capacity.
+
+## FP32 embedding and LayerNorm
+
+`ml_backend_embedding_lookup_f32` gathers byte-indexed rows from a finite
+`table_rows x width` FP32 table. `table_rows` is limited to 1..256 to match the
+approved byte-token transformer contract. `ml_backend_embedding_backward_f32`
+scatter-adds finite gradients into a finite table and processes repeated token
+indices in deterministic input order. Every dimension and byte product is
+checked; buffers must be large enough and owned by the exact backend; outputs
+must not alias inputs. Invalid indices, non-finite values, size/ownership
+errors, allocation faults, and injected execution faults preserve the output.
+Oversized outputs follow the same full-capacity staging rule as GEMM: kernels
+replace only the result prefix and preserve all remaining bytes.
+
+`ml_backend_layernorm_f32` implements row-wise population-variance LayerNorm
+with finite positive epsilon and finite FP32 inputs/results. Backward uses the
+same recompute contract as the CPU reference. Its single output allocation is
+packed as `dx [rows x columns]`, then `dgamma [columns]`, then `dbeta
+[columns]`; `ml_backend_layernorm_backward_layout` returns checked byte
+offsets and total size. Packing is deliberate: three independently owned
+device outputs could not provide an atomic commit after a later release or
+copy failure. One fresh allocation lets validation and kernels complete and
+synchronize before one private handle swap commits all gradients together.
+
+CPU/mock dispatch through the existing C11 tensor primitives using staging
+storage. CUDA uses isolated kernels with device-side finite/index/result
+validation, fresh result storage, explicit launch checks, and device
+synchronization. Physical comparisons use absolute `2e-5` plus relative
+`2e-5`; the slightly wider bound than GEMM covers GPU/CPU reduction rounding
+in LayerNorm while remaining well below model-level acceptance tolerances.
+
 ## Status model
 
 The ABI distinguishes invalid arguments, invalid state, unavailable backend,
@@ -117,8 +152,9 @@ status rather than relying only on the lossy mapping.
 The mock backend uses host memory but has a distinct identity and explicit
 one-operation fault selection. `ml_backend_mock_set_fault` resets operation
 counters and fails the requested occurrence of allocation, H2D, D2H,
-synchronization, or GEMM. `ml_backend_mock_reset_faults` clears the configured
-fault and counters. Fault controls reject CPU/CUDA handles.
+synchronization, GEMM, embedding, or LayerNorm work.
+`ml_backend_mock_reset_faults` clears the configured fault and counters. Fault
+controls reject CPU/CUDA handles.
 
 The mock proves host-side ownership and transactional behavior only. It is not
 CUDA execution, GPU memory, concurrency, driver error, cuBLASLt, performance,
@@ -130,6 +166,9 @@ or physical-device evidence.
 - The off build compiles `ml_backend_cuda_stub.c` and has no CUDA dependency.
 - The on configuration requires a CUDA compiler, CUDA Runtime, and cuBLASLt
   development targets. Missing prerequisites stop configuration clearly.
+- On Windows the on configuration discovers the Toolkit runtime DLL
+  directories and prepends them only to registered CTest child environments.
+  A clean parent shell therefore does not need a manual CUDA `PATH` edit.
 - The on build compiles the isolated C++17/CUDA translation unit
   `ml_backend_cuda.cu`, links CUDA Runtime and cuBLASLt, and registers the
   physical CUDA test. The public interface remains CUDA-free C.
@@ -149,7 +188,13 @@ answer, GEMM overflow/shape/alias rejection, and output preservation.
 capability reporting, impossible-allocation cleanup, an exact 257-byte copy
 roundtrip, the 2x3 by 3x2 FP32 cuBLASLt known answer, CPU comparison under the
 named tolerances, invalid shapes, injected cuBLASLt failure/output preservation,
-and successful reuse after cleanup. Fresh MSVC warnings-as-errors CPU-only
-Debug/Release suites pass 23/23 each and CUDA Debug/Release suites pass 24/24
-each. Compute Sanitizer and hosted compiler/sanitizer evidence remain separate
-gates for the commit.
+and successful reuse after cleanup. `backend_model_tests` adds CPU/mock known
+answers, packed-layout checks, bad dimensions/indices, overflow, malformed and
+wrong-owner handles, undersized buffers, aliases, non-finite rejection,
+allocation/execution faults, preservation, and reuse. `cuda_model_tests`
+compares physical embedding and LayerNorm forward/backward against the CPU
+oracle, then exercises invalid indices, non-finite input, temporary-allocation
+failure, injected kernel failure, cleanup, and reuse. Fresh MSVC and GCC
+warnings-as-errors CPU-only Debug/Release suites pass 24/24 each; physical
+CUDA Debug/Release suites pass 26/26 each. Compute Sanitizer instrumentation
+and hosted compiler/sanitizer evidence remain separate gates for the commit.

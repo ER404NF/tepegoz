@@ -134,9 +134,11 @@ static int test_cublaslt_gemm_against_cpu(void) {
                                0.5f, 4.0f,
                                -3.0f, 2.0f};
     const float known_answer[4] = {0.0f, -8.25f, 9.125f, -4.0f};
-    const float sentinel[4] = {101.0f, 102.0f, 103.0f, 104.0f};
-    float cpu_result[4];
-    float gpu_result[4];
+    const float sentinel[5] = {
+        101.0f, 102.0f, 103.0f, 104.0f, 105.0f
+    };
+    float cpu_result[5];
+    float gpu_result[5];
     ml_backend cpu;
     ml_backend gpu;
     ml_device_buffer cpu_a;
@@ -161,10 +163,10 @@ static int test_cublaslt_gemm_against_cpu(void) {
           ML_BACKEND_STATUS_OK);
     CHECK(allocate_matrix(&cpu, a_values, 6u, &cpu_a));
     CHECK(allocate_matrix(&cpu, b_values, 6u, &cpu_b));
-    CHECK(allocate_matrix(&cpu, sentinel, 4u, &cpu_c));
+    CHECK(allocate_matrix(&cpu, sentinel, 5u, &cpu_c));
     CHECK(allocate_matrix(&gpu, a_values, 6u, &gpu_a));
     CHECK(allocate_matrix(&gpu, b_values, 6u, &gpu_b));
-    CHECK(allocate_matrix(&gpu, sentinel, 4u, &gpu_c));
+    CHECK(allocate_matrix(&gpu, sentinel, 5u, &gpu_c));
 
     CHECK(ml_backend_gemm_f32(&cpu,
                               &cpu_a,
@@ -197,6 +199,8 @@ static int test_cublaslt_gemm_against_cpu(void) {
         CHECK(nearly_equal(gpu_result[index], known_answer[index]));
         CHECK(nearly_equal(gpu_result[index], cpu_result[index]));
     }
+    CHECK(cpu_result[4] == sentinel[4]);
+    CHECK(gpu_result[4] == sentinel[4]);
 
     CHECK(ml_backend_copy_to_device(&gpu,
                                     &gpu_c,

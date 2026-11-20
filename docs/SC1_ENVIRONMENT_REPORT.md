@@ -71,20 +71,51 @@ tolerance `1e-5`. An internal one-shot cuBLASLt failure seam proved that the
 destination remains unchanged and all temporary descriptors/allocations are
 cleaned sufficiently for the immediately following GEMM to succeed.
 
+The first Phase 4 conformance slice physically ran byte embedding gather and
+deterministic repeated-index scatter-add plus LayerNorm forward/backward on the
+same RTX 4060. Results matched the existing CPU tensor primitives within
+absolute `2e-5` plus relative `2e-5`. Physical negative coverage rejected an
+out-of-range index and a non-finite table, preserved the destination across a
+forced temporary-allocation failure and an injected kernel failure, and then
+reused the same backend successfully. LayerNorm backward uses one packed
+transactional `dx`/`dgamma`/`dbeta` result allocation.
+
+CMake now discovers the CUDA Runtime and cuBLASLt DLL directories below the
+selected Toolkit and injects them only into CUDA-enabled CTest children. From
+a PowerShell process with every CUDA Toolkit entry removed from its parent
+`PATH`, the complete backend set (`backend_tests`, `backend_model_tests`,
+`cuda_backend_tests`, and `cuda_model_tests`) passed 4/4. The complete fresh
+CUDA suites also ran without a manual shell `PATH` edit.
+
 Fresh MSVC warnings-as-errors results:
 
 | Configuration | Result |
 | --- | --- |
-| CPU-only Debug | 23/23 CTests passed |
-| CPU-only Release | 23/23 CTests passed |
-| CUDA Debug | 24/24 CTests passed |
-| CUDA Release | 24/24 CTests passed |
+| CPU-only Debug (MSVC and GCC) | 24/24 CTests passed |
+| CPU-only Release (MSVC and GCC) | 24/24 CTests passed |
+| CUDA Debug | 26/26 CTests passed |
+| CUDA Release | 26/26 CTests passed |
 
-Compute Sanitizer 2026.3 initially reported zero leaked bytes but could not
-establish valid memcheck evidence because the NVIDIA WDDM debugger interface
-was disabled. Its installed `EnableDebuggerInterface.bat` requires an elevated
-registry update; the UAC action was not accepted during this session. The
-sanitizer gate therefore remains open and is not represented as a pass.
+Compute Sanitizer 2026.3 was rerun against `cuda_model_tests` with
+`--tool memcheck --leak-check full --error-exitcode 99`. It returned 99 with
+`Failed to initialize WDDM debugger interface` and `Device not supported`,
+then reported zero instrumented allocations. That is not a clean memcheck and
+is not represented as one. NVIDIA's current release notes support Windows
+x86_64 and SM 7.5+ GPUs, which includes this SM 8.9 device; its Windows guide
+requires `HKLM\SOFTWARE\NVIDIA Corporation\GPUDebugger\EnableInterface` as
+DWORD 1. The key remains absent. The installed official action is
+`C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v13.4\compute-sanitizer\EnableDebuggerInterface.bat`
+and must be run by the user as Administrator before retesting. No registry,
+driver, firmware, policy, or reboot-requiring change was made in this work.
+
+Compute Sanitizer references:
+
+- <https://docs.nvidia.com/compute-sanitizer/ComputeSanitizer/#windows-specific-behavior>
+- <https://docs.nvidia.com/compute-sanitizer/ReleaseNotes/#support>
+
+The bundled Windows GCC lacks `libubsan`, so a local MinGW UBSan configuration
+cannot link. The hosted Linux ASan/LSan/UBSan job remains the applicable
+portable sanitizer gate for CPU code.
 
 ## Reboot state
 
@@ -97,7 +128,9 @@ tests were usable before that reboot.
 
 ## Scope status
 
-This closes the physical discovery/copy/FP32 GEMM bring-up checkpoint only.
-SC1 remains **IN PROGRESS**, with Approval and Release unset. Transformer GPU
-kernels, mixed precision, performance claims, end-to-end GPU train/resume/
-infer, long-run leak/soak evidence, and SC2-SC4 are not complete.
+This closes the physical discovery/copy/FP32 GEMM checkpoint and the first
+embedding/normalization slice of Phase 4 only. SC1 remains **IN PROGRESS**,
+with Approval and Release unset. Attention, residual/MLP and optimizer kernels,
+model integration, mixed precision, performance claims, end-to-end GPU
+train/resume/infer, clean instrumented memcheck, long-run leak/soak evidence,
+and SC2-SC4 are not complete.

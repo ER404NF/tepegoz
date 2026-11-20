@@ -51,7 +51,9 @@ explicit backend selection, identity and precision queries, checked buffer
 sizing, owned allocation/free, bounded H2D/D2H copies, synchronization,
 failure preservation, and row-major FP32 GEMM. CUDA 13.4 physically enumerates
 the RTX 4060, completes byte-exact copies, and runs the bounded cuBLASLt known
-answer; requesting CUDA never falls back to CPU. See
+answer. The first Phase 4 slice also runs byte embedding gather/scatter-add and
+LayerNorm forward/backward on the GPU against the CPU oracle; requesting CUDA
+never falls back to CPU. SC1 and Phase 4 remain incomplete. See
 `docs/SC1_EXECUTION_PLAN.md`, `docs/SC1_ENVIRONMENT_REPORT.md`, and
 `docs/SC1_BACKEND_ABI.md`. This is bounded progress, not SC1 approval.
 
@@ -124,6 +126,12 @@ cmake -S . -B cmake-build-cuda -DCMAKE_BUILD_TYPE=Debug \
 cmake --build cmake-build-cuda
 ctest --test-dir cmake-build-cuda --output-on-failure
 ```
+
+On Windows, CUDA-enabled CMake discovers the selected Toolkit's CUDA Runtime
+and cuBLASLt DLL directories and applies them to registered CTest children.
+Running CTest from a clean shell therefore does not require a manual CUDA
+`PATH` edit. Directly launching a CUDA executable outside CTest still requires
+normal Windows DLL discovery.
 
 ## Checkpoint, inference, and test behavior
 

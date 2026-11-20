@@ -24,3 +24,19 @@ ml_backend_status ml_backend_cuda_test_fail_next_gemm(ml_backend* backend) {
     (void)backend;
     return ML_BACKEND_STATUS_UNAVAILABLE;
 }
+
+ml_backend_status ml_backend_cuda_test_fail_next_model_operation(
+    ml_backend* backend,
+    ml_backend_mock_operation operation) {
+    (void)backend;
+    (void)operation;
+    return ML_BACKEND_STATUS_UNAVAILABLE;
+}
+
+ml_backend_status ml_backend_cuda_test_fail_next_temporary_allocation(
+    ml_backend* backend,
+    size_t occurrence) {
+    (void)backend;
+    (void)occurrence;
+    return ML_BACKEND_STATUS_UNAVAILABLE;
+}

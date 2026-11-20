@@ -43,7 +43,11 @@ typedef enum {
     ML_BACKEND_MOCK_FAIL_HOST_TO_DEVICE = 1,
     ML_BACKEND_MOCK_FAIL_DEVICE_TO_HOST = 2,
     ML_BACKEND_MOCK_FAIL_SYNCHRONIZE = 3,
-    ML_BACKEND_MOCK_FAIL_GEMM = 4
+    ML_BACKEND_MOCK_FAIL_GEMM = 4,
+    ML_BACKEND_MOCK_FAIL_EMBEDDING_LOOKUP = 5,
+    ML_BACKEND_MOCK_FAIL_EMBEDDING_BACKWARD = 6,
+    ML_BACKEND_MOCK_FAIL_LAYERNORM_FORWARD = 7,
+    ML_BACKEND_MOCK_FAIL_LAYERNORM_BACKWARD = 8
 } ml_backend_mock_operation;
 
 typedef struct {
@@ -76,7 +80,7 @@ typedef struct {
     char _name[ML_BACKEND_DEVICE_NAME_CAPACITY];
     int _mock_fail_operation;
     size_t _mock_fail_occurrence;
-    size_t _mock_operation_counts[5];
+    size_t _mock_operation_counts[9];
 } ml_backend;
 
 /*
@@ -176,6 +180,86 @@ ml_backend_status ml_backend_gemm_f32(
     size_t m,
     size_t n,
     size_t k);
+
+/*
+ * FP32 embedding gather for the byte-token reference model. table is
+ * [table_rows x width], indices contains index_count uint8_t values, and out
+ * is [index_count x width]. table_rows is in [1, 256]. Every input value must
+ * be finite and every index must be in range. All buffers must belong to the
+ * selected backend, and out must not alias either input. Failure preserves
+ * out byte-for-byte; success is synchronized before return.
+ */
+ml_backend_status ml_backend_embedding_lookup_f32(
+    ml_backend* backend,
+    const ml_device_buffer* table,
+    const ml_device_buffer* indices,
+    ml_device_buffer* out,
+    size_t table_rows,
+    size_t width,
+    size_t index_count);
+
+/*
+ * FP32 embedding scatter-add. d_table is both input and output and is updated
+ * by d_table[indices[i], :] += d_out[i, :]. Repeated indices accumulate in
+ * deterministic index order. Inputs and the final result must be finite.
+ * d_table must not alias indices or d_out. Failure preserves d_table exactly;
+ * success is synchronized before return.
+ */
+ml_backend_status ml_backend_embedding_backward_f32(
+    ml_backend* backend,
+    ml_device_buffer* d_table,
+    const ml_device_buffer* indices,
+    const ml_device_buffer* d_out,
+    size_t table_rows,
+    size_t width,
+    size_t index_count);
+
+/*
+ * Row-wise FP32 LayerNorm for x [rows x columns] with feature vectors gamma
+ * and beta [columns]. epsilon must be finite and positive. Inputs and every
+ * result must be finite. out must not alias an input. Failure preserves out;
+ * success is synchronized before return.
+ */
+ml_backend_status ml_backend_layernorm_f32(
+    ml_backend* backend,
+    const ml_device_buffer* x,
+    const ml_device_buffer* gamma,
+    const ml_device_buffer* beta,
+    ml_device_buffer* out,
+    size_t rows,
+    size_t columns,
+    float epsilon);
+
+/*
+ * Checked byte layout for ml_backend_layernorm_backward_f32's single packed
+ * output: dx [rows x columns], then dgamma [columns], then dbeta [columns].
+ * The three output pointers must be non-null and distinct. On success offsets
+ * and total size are committed together. Failure preserves every caller
+ * output.
+ */
+ml_backend_status ml_backend_layernorm_backward_layout(
+    size_t rows,
+    size_t columns,
+    size_t* out_dgamma_offset_bytes,
+    size_t* out_dbeta_offset_bytes,
+    size_t* out_total_size_bytes);
+
+/*
+ * Row-wise FP32 LayerNorm backward. x, gamma, and dy are read-only; packed_out
+ * uses the layout above and is overwritten transactionally on success. All
+ * buffers must belong to backend and packed_out must not alias an input.
+ * epsilon and finite-value requirements match the forward operation. Failure
+ * preserves packed_out exactly; success is synchronized before return.
+ */
+ml_backend_status ml_backend_layernorm_backward_f32(
+    ml_backend* backend,
+    const ml_device_buffer* x,
+    const ml_device_buffer* gamma,
+    const ml_device_buffer* dy,
+    ml_device_buffer* packed_out,
+    size_t rows,
+    size_t columns,
+    float epsilon);
 
 /*
  * Deterministic mock fault seam. occurrence is one-based and counts only the

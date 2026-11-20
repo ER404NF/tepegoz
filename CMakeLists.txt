@@ -23,6 +23,27 @@ if (TEPEGOZ_ENABLE_CUDA)
                 "TEPEGOZ_ENABLE_CUDA=ON requires CUDA Runtime and cuBLASLt "
                 "development targets from the CUDA Toolkit.")
     endif()
+    if (WIN32)
+        find_path(TEPEGOZ_CUDA_RUNTIME_DLL_DIR
+                NAMES "cudart64_${CUDAToolkit_VERSION_MAJOR}.dll"
+                HINTS
+                    "${CUDAToolkit_BIN_DIR}"
+                    "${CUDAToolkit_BIN_DIR}/x64"
+                NO_DEFAULT_PATH)
+        find_path(TEPEGOZ_CUBLASLT_RUNTIME_DLL_DIR
+                NAMES "cublasLt64_${CUDAToolkit_VERSION_MAJOR}.dll"
+                HINTS
+                    "${CUDAToolkit_BIN_DIR}"
+                    "${CUDAToolkit_BIN_DIR}/x64"
+                NO_DEFAULT_PATH)
+        if (NOT TEPEGOZ_CUDA_RUNTIME_DLL_DIR OR
+           NOT TEPEGOZ_CUBLASLT_RUNTIME_DLL_DIR)
+            message(FATAL_ERROR
+                    "TEPEGOZ_ENABLE_CUDA=ON could not locate the CUDA Runtime "
+                    "and cuBLASLt DLL directories below the discovered "
+                    "Toolkit bin path.")
+        endif()
+    endif()
     set(TEPEGOZ_BACKEND_SOURCE engine/src/ml_backend_cuda.cu)
 endif()
 
@@ -166,6 +187,11 @@ if (TEPEGOZ_ENABLE_CUDA)
 endif()
 add_test(NAME backend_tests COMMAND backend_tests)
 set_tests_properties(backend_tests PROPERTIES LABELS "backend;sc1")
+add_executable(backend_model_tests engine/tests/backend_model_tests.c)
+target_link_libraries(backend_model_tests PRIVATE tepegoz_engine)
+add_test(NAME backend_model_tests COMMAND backend_model_tests)
+set_tests_properties(backend_model_tests PROPERTIES
+        LABELS "backend;model-operations;sc1")
 if (TEPEGOZ_ENABLE_CUDA)
     add_executable(cuda_backend_tests engine/tests/cuda_backend_tests.c)
     target_include_directories(cuda_backend_tests PRIVATE
@@ -173,6 +199,13 @@ if (TEPEGOZ_ENABLE_CUDA)
     target_link_libraries(cuda_backend_tests PRIVATE tepegoz_engine)
     add_test(NAME cuda_backend_tests COMMAND cuda_backend_tests)
     set_tests_properties(cuda_backend_tests PROPERTIES LABELS "backend;cuda;sc1")
+    add_executable(cuda_model_tests engine/tests/cuda_model_tests.c)
+    target_include_directories(cuda_model_tests PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/engine/src)
+    target_link_libraries(cuda_model_tests PRIVATE tepegoz_engine)
+    add_test(NAME cuda_model_tests COMMAND cuda_model_tests)
+    set_tests_properties(cuda_model_tests PROPERTIES
+            LABELS "backend;cuda;model-operations;sc1")
 endif()
 add_executable(tokenizer_tests
         engine/tests/tokenizer_tests.c
@@ -303,6 +336,17 @@ set_tests_properties(tr11_gate_start_failure PROPERTIES
         FAIL_REGULAR_EXPRESSION "TR11 FINAL RESULT: PASS"
         LABELS "aggregate;process;negative;tr11")
 
+# CUDA installs its Windows runtime DLLs below the Toolkit's discovered
+# bin directory, which is not necessarily present in a clean shell's PATH.
+# Scope the runtime path to CTest children; CPU-only builds never evaluate it.
+if (TEPEGOZ_ENABLE_CUDA AND WIN32)
+    get_property(TEPEGOZ_REGISTERED_TESTS DIRECTORY PROPERTY TESTS)
+    string(REPLACE ";" "\\;" TEPEGOZ_HOST_TEST_PATH "$ENV{PATH}")
+    set_tests_properties(${TEPEGOZ_REGISTERED_TESTS} PROPERTIES
+            ENVIRONMENT
+            "PATH=${TEPEGOZ_CUDA_RUNTIME_DLL_DIR}\\;${TEPEGOZ_CUBLASLT_RUNTIME_DLL_DIR}\\;${TEPEGOZ_HOST_TEST_PATH}")
+endif()
+
 # Strict compile settings.
 # Warnings become errors so weak C code is caught before later AI modules depend on it.
 if (MSVC)
@@ -327,8 +371,10 @@ if (MSVC)
     target_compile_options(scale_profiler PRIVATE /W4 /WX)
     target_compile_options(scale_memory_report PRIVATE /W4 /WX)
     target_compile_options(backend_tests PRIVATE /W4 /WX)
+    target_compile_options(backend_model_tests PRIVATE /W4 /WX)
     if (TEPEGOZ_ENABLE_CUDA)
         target_compile_options(cuda_backend_tests PRIVATE /W4 /WX)
+        target_compile_options(cuda_model_tests PRIVATE /W4 /WX)
     endif()
     target_compile_options(tokenizer_tests PRIVATE /W4 /WX)
     target_compile_options(tokenizer_decision PRIVATE /W4 /WX)
@@ -357,8 +403,11 @@ else()
     target_compile_options(scale_profiler PRIVATE -Wall -Wextra -Wpedantic -Werror)
     target_compile_options(scale_memory_report PRIVATE -Wall -Wextra -Wpedantic -Werror)
     target_compile_options(backend_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    target_compile_options(backend_model_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
     if (TEPEGOZ_ENABLE_CUDA)
         target_compile_options(cuda_backend_tests PRIVATE
+                -Wall -Wextra -Wpedantic -Werror)
+        target_compile_options(cuda_model_tests PRIVATE
                 -Wall -Wextra -Wpedantic -Werror)
     endif()
     target_compile_options(tokenizer_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)

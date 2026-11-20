@@ -2418,6 +2418,30 @@ does not establish mixed precision, model-kernel, performance, or end-to-end
 GPU training claims. See `SC1_BACKEND_ABI.md` and
 `SC1_ENVIRONMENT_REPORT.md`.
 
+Revision 3 begins the FP32 model-operation layer with byte embedding and
+LayerNorm. Public C functions keep shapes, ownership and failure semantics at
+the backend boundary; CUDA kernels and test seams stay in the isolated `.cu`
+unit. CPU/mock dispatch reuses the established tensor primitives as the
+semantic oracle, while CUDA performs device-side index, finite-value and
+result-range checks before committing fresh result allocations. Embedding
+backward loops over input indices in stable order per table element, avoiding
+nondeterministic atomic accumulation for repeated tokens.
+
+Transactional CUDA staging retains the complete allocation of an oversized
+output and copies its old contents before a kernel overwrites the required
+prefix. This keeps the public `size_bytes` contract truthful and preserves the
+tail; allocating only the result prefix would leave a handle that advertised
+more capacity than its device allocation and would permit a later out-of-bounds
+copy.
+
+LayerNorm backward returns one packed device buffer containing `dx`, then
+`dgamma`, then `dbeta`. This is an explicit transactional choice: independently
+owned output buffers cannot all be replaced atomically if a later device copy
+or release fails. The packed allocation lets all three gradients synchronize
+and validate before one private handle swap. This correctness-first kernel is
+not the final performance layout; persistent workspaces and optimized
+reductions require profiling after full FP32 model conformance.
+
 ## Milestone gates
 
 `ml_milestone_gate.c` prints a PASS/FAIL report per milestone. Each gate

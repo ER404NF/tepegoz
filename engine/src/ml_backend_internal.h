@@ -34,6 +34,39 @@ typedef struct {
                                   size_t m,
                                   size_t n,
                                   size_t k);
+    ml_backend_status (*embedding_lookup_f32)(
+        ml_backend* backend,
+        const void* table,
+        const void* indices,
+        ml_device_buffer* out,
+        size_t table_rows,
+        size_t width,
+        size_t index_count);
+    ml_backend_status (*embedding_backward_f32)(
+        ml_backend* backend,
+        ml_device_buffer* d_table,
+        const void* indices,
+        const void* d_out,
+        size_t table_rows,
+        size_t width,
+        size_t index_count);
+    ml_backend_status (*layernorm_f32)(ml_backend* backend,
+                                       const void* x,
+                                       const void* gamma,
+                                       const void* beta,
+                                       ml_device_buffer* out,
+                                       size_t rows,
+                                       size_t columns,
+                                       float epsilon);
+    ml_backend_status (*layernorm_backward_f32)(
+        ml_backend* backend,
+        const void* x,
+        const void* gamma,
+        const void* dy,
+        ml_device_buffer* packed_out,
+        size_t rows,
+        size_t columns,
+        float epsilon);
     void (*destroy)(ml_backend* backend);
 } ml_backend_operations;
 
@@ -44,6 +77,12 @@ ml_backend_status ml_backend_cuda_device_info(
 ml_backend_status ml_backend_cuda_init(ml_backend* staged_backend,
                                        int device_index);
 ml_backend_status ml_backend_cuda_test_fail_next_gemm(ml_backend* backend);
+ml_backend_status ml_backend_cuda_test_fail_next_model_operation(
+    ml_backend* backend,
+    ml_backend_mock_operation operation);
+ml_backend_status ml_backend_cuda_test_fail_next_temporary_allocation(
+    ml_backend* backend,
+    size_t occurrence);
 
 #ifdef __cplusplus
 }
