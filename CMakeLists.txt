@@ -6,6 +6,7 @@ option(TEPEGOZ_ENABLE_CUDA
        "Build the optional CUDA backend (disabled for CPU-only builds)"
        OFF)
 
+set(TEPEGOZ_BACKEND_SOURCE engine/src/ml_backend_cuda_stub.c)
 if (TEPEGOZ_ENABLE_CUDA)
     include(CheckLanguage)
     check_language(CUDA)
@@ -22,10 +23,7 @@ if (TEPEGOZ_ENABLE_CUDA)
                 "TEPEGOZ_ENABLE_CUDA=ON requires CUDA Runtime and cuBLASLt "
                 "development targets from the CUDA Toolkit.")
     endif()
-    message(FATAL_ERROR
-            "CUDA prerequisites were found, but the SC1 CUDA runtime adapter "
-            "is not implemented in this CPU/mock boundary checkpoint. "
-            "Refusing to build a silent CPU fallback.")
+    set(TEPEGOZ_BACKEND_SOURCE engine/src/ml_backend_cuda.cu)
 endif()
 
 execute_process(
@@ -73,12 +71,20 @@ add_library(tepegoz_engine STATIC
         engine/src/ml_transformer_infer.c
         engine/src/ml_scale_accounting.c
         engine/src/ml_backend.c
-        engine/src/ml_backend_cuda_stub.c
+        ${TEPEGOZ_BACKEND_SOURCE}
 )
 
 target_include_directories(tepegoz_engine PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}/engine/include
 )
+
+if (TEPEGOZ_ENABLE_CUDA)
+    set_target_properties(tepegoz_engine PROPERTIES
+            CUDA_STANDARD 17
+            CUDA_STANDARD_REQUIRED ON)
+    target_compile_definitions(tepegoz_engine PRIVATE TEPEGOZ_HAS_CUDA=1)
+    target_link_libraries(tepegoz_engine PRIVATE CUDA::cudart CUDA::cublasLt)
+endif()
 
 # Required on Unix-like GCC/Clang builds because top_matrix/top_vector use math functions.
 if (UNIX)
@@ -155,8 +161,19 @@ set_tests_properties(scale_memory_report PROPERTIES
         LABELS "scale0;accounting")
 add_executable(backend_tests engine/tests/backend_tests.c)
 target_link_libraries(backend_tests PRIVATE tepegoz_engine)
+if (TEPEGOZ_ENABLE_CUDA)
+    target_compile_definitions(backend_tests PRIVATE TEPEGOZ_HAS_CUDA=1)
+endif()
 add_test(NAME backend_tests COMMAND backend_tests)
 set_tests_properties(backend_tests PROPERTIES LABELS "backend;sc1")
+if (TEPEGOZ_ENABLE_CUDA)
+    add_executable(cuda_backend_tests engine/tests/cuda_backend_tests.c)
+    target_include_directories(cuda_backend_tests PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/engine/src)
+    target_link_libraries(cuda_backend_tests PRIVATE tepegoz_engine)
+    add_test(NAME cuda_backend_tests COMMAND cuda_backend_tests)
+    set_tests_properties(cuda_backend_tests PROPERTIES LABELS "backend;cuda;sc1")
+endif()
 add_executable(tokenizer_tests
         engine/tests/tokenizer_tests.c
         engine/src/ml_tokenizer_test.c
@@ -296,7 +313,11 @@ if (MSVC)
     target_compile_definitions(dataset_manifest_tests PRIVATE _CRT_SECURE_NO_WARNINGS)
     target_compile_definitions(dataset_pipeline_tests PRIVATE _CRT_SECURE_NO_WARNINGS)
     target_compile_definitions(cli_manifest_workflow PRIVATE _CRT_SECURE_NO_WARNINGS)
-    target_compile_options(tepegoz_engine PRIVATE /W4 /WX)
+    target_compile_options(tepegoz_engine PRIVATE
+            $<$<COMPILE_LANGUAGE:C>:/W4>
+            $<$<COMPILE_LANGUAGE:C>:/WX>
+            $<$<COMPILE_LANGUAGE:CUDA>:-Xcompiler=/W4>
+            $<$<COMPILE_LANGUAGE:CUDA>:-Xcompiler=/WX>)
     target_compile_options(engine_smoke PRIVATE /W4 /WX)
     target_compile_options(engine_runner PRIVATE /W4 /WX)
     target_compile_options(dataset_close_failure PRIVATE /W4 /WX)
@@ -306,6 +327,9 @@ if (MSVC)
     target_compile_options(scale_profiler PRIVATE /W4 /WX)
     target_compile_options(scale_memory_report PRIVATE /W4 /WX)
     target_compile_options(backend_tests PRIVATE /W4 /WX)
+    if (TEPEGOZ_ENABLE_CUDA)
+        target_compile_options(cuda_backend_tests PRIVATE /W4 /WX)
+    endif()
     target_compile_options(tokenizer_tests PRIVATE /W4 /WX)
     target_compile_options(tokenizer_decision PRIVATE /W4 /WX)
     target_compile_options(sha256_tests PRIVATE /W4 /WX)
@@ -316,7 +340,15 @@ if (MSVC)
     target_compile_options(tr11_gate_child PRIVATE /W4 /WX)
     target_compile_options(transformer_runtime_runner PRIVATE /W4 /WX)
 else()
-    target_compile_options(tepegoz_engine PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    target_compile_options(tepegoz_engine PRIVATE
+            $<$<COMPILE_LANGUAGE:C>:-Wall>
+            $<$<COMPILE_LANGUAGE:C>:-Wextra>
+            $<$<COMPILE_LANGUAGE:C>:-Wpedantic>
+            $<$<COMPILE_LANGUAGE:C>:-Werror>
+            $<$<COMPILE_LANGUAGE:CUDA>:-Xcompiler=-Wall>
+            $<$<COMPILE_LANGUAGE:CUDA>:-Xcompiler=-Wextra>
+            $<$<COMPILE_LANGUAGE:CUDA>:-Xcompiler=-Wpedantic>
+            $<$<COMPILE_LANGUAGE:CUDA>:-Xcompiler=-Werror>)
     target_compile_options(engine_smoke PRIVATE -Wall -Wextra -Wpedantic -Werror)
     target_compile_options(engine_runner PRIVATE -Wall -Wextra -Wpedantic -Werror)
     target_compile_options(dataset_close_failure PRIVATE -Wall -Wextra -Wpedantic -Werror)
@@ -325,6 +357,10 @@ else()
     target_compile_options(scale_profiler PRIVATE -Wall -Wextra -Wpedantic -Werror)
     target_compile_options(scale_memory_report PRIVATE -Wall -Wextra -Wpedantic -Werror)
     target_compile_options(backend_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    if (TEPEGOZ_ENABLE_CUDA)
+        target_compile_options(cuda_backend_tests PRIVATE
+                -Wall -Wextra -Wpedantic -Werror)
+    endif()
     target_compile_options(tokenizer_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
     target_compile_options(tokenizer_decision PRIVATE -Wall -Wextra -Wpedantic -Werror)
     target_compile_options(sha256_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)

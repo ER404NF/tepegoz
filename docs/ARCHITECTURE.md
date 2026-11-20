@@ -2369,14 +2369,18 @@ correctness baseline, not a data-center-scale solution.
 The owner accepted this ADR on 2026-11-18 with the exact decisions in
 `SCALE0_OWNER_DECISION_REQUEST.md`. SC1 may use the existing RTX 4060 Laptop
 GPU with 8 GB VRAM for bounded bring-up at USD 0 additional spend. Toolkit
-installation, purchases, paid cloud use, production data, pilot training,
-distributed execution, binary redistribution, and SC2-SC4 are not authorized.
+installation was not authorized by this ADR; purchases, paid cloud use,
+production data, pilot training, distributed execution, binary redistribution,
+and SC2-SC4 remain unauthorized.
+The owner separately authorized the zero-cost local Visual Studio/SDK repair
+and CUDA 13.4 development-tool installation on 2026-11-19; that later action
+does not broaden the remaining exclusions.
 The architecture target is 2,048 tokens and development toward 100M
 parameters, but physical claims remain limited to shapes and contexts actually
 measured on the device. SCALE-0 Release remains unset; the decision begins SC1
 engineering but does not approve SC1.
 
-## SC1 backend boundary revision 1
+## SC1 backend boundary revisions 1-2
 
 The first SC1 boundary is intentionally below tensors and model operations.
 `ml_backend.h` is a CUDA-free C11 interface for explicit device enumeration and
@@ -2384,8 +2388,8 @@ selection, backend identity/capabilities, checked buffer sizing, allocation,
 ownership, H2D/D2H copies, and synchronization. CPU is the default build. A
 CPU-only CUDA stub returns `UNAVAILABLE` without modifying outputs or silently
 selecting CPU. The deterministic mock backend injects allocation, copy, and
-synchronization failures so transactional contracts are exercised before a
-vendor runtime exists.
+synchronization and GEMM failures so transactional contracts are exercised
+independently of vendor-runtime failure timing.
 
 Buffers are owned by the exact address of one live backend handle. Live handles
 cannot be copied or moved, backends cannot be destroyed with live buffers, and
@@ -2395,13 +2399,24 @@ backend failure preserves the caller destination. These choices favor clear
 ownership and testability over asynchronous performance; streams, events, and
 device-owned workspaces remain a later ABI revision.
 
+Revision 2 retains the same public C ownership boundary and adds row-major FP32
+GEMM. Dimensions and byte products are checked before dispatch, buffers must
+belong to the selected backend, and the output may not alias either input. CPU
+and mock use the reference loop. The isolated C++17/CUDA unit uses independent
+cuBLASLt matrix layouts and a fresh device result allocation. It synchronizes
+and destroys library descriptors before releasing the old output allocation
+and committing with a private handle swap. This favors transactional semantics
+and a small conformance surface over asynchronous throughput; streams, persistent
+workspaces, tensors, and model kernels remain later revisions.
+
 `TEPEGOZ_ENABLE_CUDA` is explicitly opt-in. Missing `nvcc`, CUDA Runtime, or
-cuBLASLt development targets stop configuration. The audited host lacks those
-prerequisites and a complete launchable MSVC C++/Windows SDK environment, so
-the real CUDA adapter and all physical-device claims remain blocked. The build
-also refuses a prerequisite-present configuration until the adapter exists,
-preventing an incomplete accelerator build from masquerading as supported.
-See `SC1_BACKEND_ABI.md` and `SC1_ENVIRONMENT_REPORT.md`.
+cuBLASLt development targets stop configuration. With the verified CUDA 13.4.3
+and MSVC toolchain, the on build compiles the real adapter; the off build still
+links only the CUDA-free stub. Physical evidence is bounded to device identity,
+allocation/copy/synchronization, and the recorded small FP32 cuBLASLt GEMM. It
+does not establish mixed precision, model-kernel, performance, or end-to-end
+GPU training claims. See `SC1_BACKEND_ABI.md` and
+`SC1_ENVIRONMENT_REPORT.md`.
 
 ## Milestone gates
 

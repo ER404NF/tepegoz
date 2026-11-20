@@ -42,7 +42,8 @@ typedef enum {
     ML_BACKEND_MOCK_FAIL_ALLOCATION = 0,
     ML_BACKEND_MOCK_FAIL_HOST_TO_DEVICE = 1,
     ML_BACKEND_MOCK_FAIL_DEVICE_TO_HOST = 2,
-    ML_BACKEND_MOCK_FAIL_SYNCHRONIZE = 3
+    ML_BACKEND_MOCK_FAIL_SYNCHRONIZE = 3,
+    ML_BACKEND_MOCK_FAIL_GEMM = 4
 } ml_backend_mock_operation;
 
 typedef struct {
@@ -75,7 +76,7 @@ typedef struct {
     char _name[ML_BACKEND_DEVICE_NAME_CAPACITY];
     int _mock_fail_operation;
     size_t _mock_fail_occurrence;
-    size_t _mock_operation_counts[4];
+    size_t _mock_operation_counts[5];
 } ml_backend;
 
 /*
@@ -160,6 +161,21 @@ ml_backend_status ml_backend_copy_to_host(
 
 /* CPU synchronization is a successful no-op. */
 ml_backend_status ml_backend_synchronize(ml_backend* backend);
+
+/*
+ * Row-major FP32 matrix multiplication: A[m x k] * B[k x n] -> C[m x n].
+ * Dimensions must be nonzero and all checked byte sizes must fit size_t and
+ * the supplied buffers. A, B, and C must belong to backend. Failure preserves
+ * C byte-for-byte; success is complete and visible when the function returns.
+ */
+ml_backend_status ml_backend_gemm_f32(
+    ml_backend* backend,
+    const ml_device_buffer* a,
+    const ml_device_buffer* b,
+    ml_device_buffer* c,
+    size_t m,
+    size_t n,
+    size_t k);
 
 /*
  * Deterministic mock fault seam. occurrence is one-based and counts only the

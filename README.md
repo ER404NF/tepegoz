@@ -38,18 +38,20 @@ SCALE-0 CPU profiling, checked memory accounting, retention analysis, and the
 CUDA-first accelerator ADR were owner-approved on 2026-11-18 for bounded SC1
 single-device engineering. The authorized bring-up target is the existing RTX
 4060 Laptop GPU with 8 GB VRAM, using USD 0 additional spend, synthetic or
-governed fixtures, and no CUDA installation without separate confirmation.
+governed fixtures. The separately authorized CUDA 13.4/MSVC toolchain repair
+and bounded physical discovery/copy/GEMM checkpoint are now complete.
 SCALE-0 Release remains unset; SC1 is in progress, not approved or complete,
 and SC2-SC4 remain deferred. Run the Release `scale_profiler` and
 `scale_memory_report` executables to reproduce the CPU evidence; see
 `docs/SCALE0_OWNER_DECISION_REQUEST.md` for the recorded scope and gates.
 
 SC1 Phase 1 now has a CPU-only-default backend C ABI and deterministic mock
-fault backend. The boundary covers explicit backend selection, identity and
-precision queries, checked buffer sizing, owned allocation/free, bounded
-H2D/D2H copies, synchronization, and failure preservation. CUDA remains
-unavailable on the audited host because the Toolkit and complete host SDK are
-not installed; requesting it never falls back to CPU. See
+fault backend plus an opt-in isolated CUDA adapter. The boundary covers
+explicit backend selection, identity and precision queries, checked buffer
+sizing, owned allocation/free, bounded H2D/D2H copies, synchronization,
+failure preservation, and row-major FP32 GEMM. CUDA 13.4 physically enumerates
+the RTX 4060, completes byte-exact copies, and runs the bounded cuBLASLt known
+answer; requesting CUDA never falls back to CPU. See
 `docs/SC1_EXECUTION_PLAN.md`, `docs/SC1_ENVIRONMENT_REPORT.md`, and
 `docs/SC1_BACKEND_ABI.md`. This is bounded progress, not SC1 approval.
 
@@ -93,6 +95,10 @@ Run `engine_runner --help` for the full flag list.
 - A C11 compiler
 - CLion or command-line CMake
 
+CUDA remains optional. `TEPEGOZ_ENABLE_CUDA=OFF` has no CUDA dependency. The
+opt-in backend additionally requires a supported CUDA Toolkit with `nvcc`,
+CUDA Runtime, cuBLASLt, and a supported host C++ compiler/SDK.
+
 ## CLion Build Steps
 
 1. Open the project folder in CLion.
@@ -108,6 +114,15 @@ Run `engine_runner --help` for the full flag list.
 cmake -S . -B cmake-build-debug -DCMAKE_BUILD_TYPE=Debug
 cmake --build cmake-build-debug --target engine_smoke
 cmake --build cmake-build-debug --target engine_runner
+```
+
+For the optional physical CUDA backend:
+
+```bash
+cmake -S . -B cmake-build-cuda -DCMAKE_BUILD_TYPE=Debug \
+  -DTEPEGOZ_ENABLE_CUDA=ON
+cmake --build cmake-build-cuda
+ctest --test-dir cmake-build-cuda --output-on-failure
 ```
 
 ## Checkpoint, inference, and test behavior

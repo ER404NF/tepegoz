@@ -2201,9 +2201,8 @@ installation, or authorize SC2-SC4.
 
 ### SC1 - Accelerator backend
 
-Current status: **IN PROGRESS**. Initial work is limited to a CPU-build-safe C
-ABI, mock/fault-injection coverage, environment detection, and—only if the
-already installed toolchain is compatible—physical single-device CUDA
+Current status: **IN PROGRESS**. Work remains limited to a CPU-build-safe C
+ABI, mock/fault-injection coverage, and bounded physical single-device CUDA
 bring-up. No silent CPU fallback is permitted.
 
 First verified bounded step: the CPU-only-default `ml_backend` C ABI now
@@ -2212,11 +2211,18 @@ FP16/BF16 capability queries, overflow-checked buffer sizing, owned allocation/
 free, bounds-checked H2D/D2H copies, explicit synchronization, status mapping,
 and deterministic allocation/copy/synchronization faults. Failed CUDA requests
 and failed D2H operations preserve outputs; CUDA never falls back to CPU.
-Fresh strict-warning local Debug and Release suites pass 23/23. The audited
-host has an RTX 4060 Laptop GPU and compatible driver visibility but no CUDA
-Toolkit, `nvcc`, cuBLASLt development files, complete launchable MSVC C++
-environment, or Windows SDK, so physical work is stopped at that external
-prerequisite. This evidence does not complete or approve SC1. See
+Fresh strict-warning local CPU-only Debug and Release suites pass 23/23.
+
+The next bounded step repaired Visual Studio Build Tools 2026, installed the
+Windows 11 10.0.26100 SDK and a minimal verified CUDA 13.4.3 development
+toolchain, and added the isolated optional CUDA adapter plus row-major FP32
+GEMM. On the RTX 4060 Laptop GPU, physical Debug and Release suites pass 24/24,
+including capability 8.9 identity, an exact 257-byte device-copy roundtrip,
+impossible-allocation cleanup, and a cuBLASLt 2x3 by 3x2 known answer matching
+the CPU oracle under absolute/relative `1e-5` bounds. CUDA is still opt-in and
+the CPU-only build has no Toolkit dependency. Compute Sanitizer reported zero
+leaked bytes but its WDDM debugger interface was not enabled, so clean memcheck
+evidence remains open. This evidence does not complete or approve SC1. See
 `SC1_EXECUTION_PLAN.md`, `SC1_ENVIRONMENT_REPORT.md`, and
 `SC1_BACKEND_ABI.md`.
 

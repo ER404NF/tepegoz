@@ -4,9 +4,10 @@
 
 `engine/include/ml_backend.h` is the first backend-neutral C11 boundary for
 SC1. It covers identity, capability queries, checked buffer sizes, buffer
-lifetime, host/device copies, synchronization, and deterministic fault
-injection. It does not yet expose tensors, streams, kernels, GEMM, model
-operations, asynchronous execution, or checkpoint encoding.
+lifetime, host/device copies, synchronization, row-major FP32 GEMM, and
+deterministic fault injection. It does not yet expose tensors, streams,
+general kernels, model operations, asynchronous execution, mixed precision,
+or checkpoint encoding.
 
 The public header contains no CUDA, cuBLASLt, C++, driver, or operating-system
 types. The default build links a CUDA stub that returns `UNAVAILABLE` and
@@ -41,7 +42,8 @@ and cross-thread destruction are outside this ABI revision.
 ## Enumeration, identity, and precision
 
 - `ml_backend_device_count` reports one logical CPU device and one deterministic
-  mock device. CPU-only CUDA enumeration returns `UNAVAILABLE`.
+  mock device. CPU-only CUDA enumeration returns `UNAVAILABLE`; the opt-in CUDA
+  build enumerates physical devices through the runtime without falling back.
 - `ml_backend_device_info_at` accepts only an existing nonnegative index and
   commits `out_info` only on success.
 - `ml_backend_identity` snapshots the selected backend kind, index, name,
@@ -74,6 +76,22 @@ must be queried; callers must not infer precision support from a device name.
   currently synchronous. Future asynchronous work must not weaken the current
   lifetime or failure contracts.
 
+## FP32 GEMM
+
+`ml_backend_gemm_f32` computes row-major `A[m x k] * B[k x n] -> C[m x n]`.
+All dimensions are nonzero, all element and byte products are overflow checked,
+all three buffers must be large enough and owned by the selected backend, and
+the output must not alias either input. Failure preserves the output for every
+validated and injected failure path. Success is synchronized before return.
+
+CPU/mock use the C11 reference loop. CUDA uses independent row-major cuBLASLt
+layouts, zero workspace, FP32 compute, and a fresh device result allocation.
+After cuBLASLt, synchronization, and descriptor cleanup succeed, the old output
+allocation is released and the private handle is replaced as the non-fallible
+commit. The physical conformance bounds are absolute `1e-5` plus relative
+`1e-5`; these are correctness tolerances, not a claim of cross-device bitwise
+GEMM identity.
+
 ## Status model
 
 The ABI distinguishes invalid arguments, invalid state, unavailable backend,
@@ -98,9 +116,9 @@ status rather than relying only on the lossy mapping.
 
 The mock backend uses host memory but has a distinct identity and explicit
 one-operation fault selection. `ml_backend_mock_set_fault` resets operation
-counters and fails the requested occurrence of allocation, H2D, D2H, or
-synchronization. `ml_backend_mock_reset_faults` clears the configured fault and
-counters. Fault controls reject CPU/CUDA handles.
+counters and fails the requested occurrence of allocation, H2D, D2H,
+synchronization, or GEMM. `ml_backend_mock_reset_faults` clears the configured
+fault and counters. Fault controls reject CPU/CUDA handles.
 
 The mock proves host-side ownership and transactional behavior only. It is not
 CUDA execution, GPU memory, concurrency, driver error, cuBLASLt, performance,
@@ -112,12 +130,10 @@ or physical-device evidence.
 - The off build compiles `ml_backend_cuda_stub.c` and has no CUDA dependency.
 - The on configuration requires a CUDA compiler, CUDA Runtime, and cuBLASLt
   development targets. Missing prerequisites stop configuration clearly.
-- At this bounded checkpoint the real CUDA runtime adapter is not implemented;
-  even a host with prerequisites is rejected instead of producing a misleading
-  accelerator build or silently using CPU.
-
-The next ABI revision must add the isolated CUDA implementation and physical
-tests before removing that final implementation guard.
+- The on build compiles the isolated C++17/CUDA translation unit
+  `ml_backend_cuda.cu`, links CUDA Runtime and cuBLASLt, and registers the
+  physical CUDA test. The public interface remains CUDA-free C.
+- CUDA is never enabled implicitly and no failed CUDA request selects CPU.
 
 ## Verified tests
 
@@ -126,7 +142,14 @@ exact-empty validation, CPU/mock enumeration, invalid devices, unavailable
 CUDA with output preservation, explicit identity and precision, byte-exact CPU
 roundtrip, bounds rejection, wrong-owner rejection, live-buffer backend-free
 rejection, safe repeated buffer/backend free, and fault-injected allocation,
-H2D, D2H, and synchronization behavior.
+H2D, D2H, synchronization, and GEMM behavior. It also covers the CPU known
+answer, GEMM overflow/shape/alias rejection, and output preservation.
 
-Fresh strict-warning MinGW Debug and Release suites each pass all 23 registered
-tests. Hosted compiler and sanitizer evidence remains required for the commit.
+`engine/tests/cuda_backend_tests.c` physically covers device identity and
+capability reporting, impossible-allocation cleanup, an exact 257-byte copy
+roundtrip, the 2x3 by 3x2 FP32 cuBLASLt known answer, CPU comparison under the
+named tolerances, invalid shapes, injected cuBLASLt failure/output preservation,
+and successful reuse after cleanup. Fresh MSVC warnings-as-errors CPU-only
+Debug/Release suites pass 23/23 each and CUDA Debug/Release suites pass 24/24
+each. Compute Sanitizer and hosted compiler/sanitizer evidence remain separate
+gates for the commit.

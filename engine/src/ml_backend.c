@@ -7,10 +7,6 @@
 
 #include "ml_backend_internal.h"
 
-#define ML_BACKEND_MAGIC UINT64_C(0x54455a4241434b31)
-#define ML_DEVICE_BUFFER_MAGIC UINT64_C(0x54455a4255464631)
-#define ML_BACKEND_NO_MOCK_FAULT (-1)
-
 static int ml_backend_kind_is_valid(ml_backend_kind kind) {
     return kind == ML_BACKEND_KIND_CPU || kind == ML_BACKEND_KIND_CUDA ||
            kind == ML_BACKEND_KIND_MOCK;
@@ -25,7 +21,7 @@ static int ml_backend_precision_is_valid(ml_backend_precision precision) {
 static int ml_backend_mock_operation_is_valid(
     ml_backend_mock_operation operation) {
     return operation >= ML_BACKEND_MOCK_FAIL_ALLOCATION &&
-           operation <= ML_BACKEND_MOCK_FAIL_SYNCHRONIZE;
+           operation <= ML_BACKEND_MOCK_FAIL_GEMM;
 }
 
 const char* ml_backend_status_to_string(ml_backend_status status) {
@@ -160,6 +156,32 @@ static ml_backend_status ml_host_synchronize(ml_backend* backend) {
     return ML_BACKEND_STATUS_OK;
 }
 
+static ml_backend_status ml_host_gemm_f32(ml_backend* backend,
+                                           const void* a_handle,
+                                           const void* b_handle,
+                                           ml_device_buffer* c_buffer,
+                                           size_t m,
+                                           size_t n,
+                                           size_t k) {
+    const float* a = (const float*)a_handle;
+    const float* b = (const float*)b_handle;
+    float* c = (float*)c_buffer->_handle;
+    size_t row;
+    size_t column;
+    size_t inner;
+    if (ml_backend_mock_should_fail(backend, ML_BACKEND_MOCK_FAIL_GEMM))
+        return ML_BACKEND_STATUS_DEVICE_ERROR;
+    for (row = 0u; row < m; ++row) {
+        for (column = 0u; column < n; ++column) {
+            float sum = 0.0f;
+            for (inner = 0u; inner < k; ++inner)
+                sum += a[row * k + inner] * b[inner * n + column];
+            c[row * n + column] = sum;
+        }
+    }
+    return ML_BACKEND_STATUS_OK;
+}
+
 static void ml_host_destroy(ml_backend* backend) {
     (void)backend;
 }
@@ -170,6 +192,7 @@ static const ml_backend_operations g_host_operations = {
     ml_host_copy_to_device,
     ml_host_copy_to_host,
     ml_host_synchronize,
+    ml_host_gemm_f32,
     ml_host_destroy
 };
 
@@ -454,6 +477,56 @@ ml_backend_status ml_backend_synchronize(ml_backend* backend) {
     if (!ml_backend_is_valid(backend)) return ML_BACKEND_STATUS_INVALID_STATE;
     operations = (const ml_backend_operations*)backend->_operations;
     return operations->synchronize(backend);
+}
+
+static ml_backend_status ml_backend_gemm_buffer_size(size_t rows,
+                                                      size_t columns,
+                                                      size_t* out_size) {
+    size_t element_count;
+    if (rows > SIZE_MAX / columns) return ML_BACKEND_STATUS_OVERFLOW;
+    element_count = rows * columns;
+    return ml_backend_buffer_size(element_count, sizeof(float), out_size);
+}
+
+ml_backend_status ml_backend_gemm_f32(
+    ml_backend* backend,
+    const ml_device_buffer* a,
+    const ml_device_buffer* b,
+    ml_device_buffer* c,
+    size_t m,
+    size_t n,
+    size_t k) {
+    const ml_backend_operations* operations;
+    size_t a_size;
+    size_t b_size;
+    size_t c_size;
+    ml_backend_status status;
+    if (m == 0u || n == 0u || k == 0u)
+        return ML_BACKEND_STATUS_INVALID_ARGUMENT;
+    if (!ml_backend_is_valid(backend)) return ML_BACKEND_STATUS_INVALID_STATE;
+    if (!ml_device_buffer_is_valid(a) || !ml_device_buffer_is_valid(b) ||
+        !ml_device_buffer_is_valid(c) || a->_owner != backend ||
+        b->_owner != backend || c->_owner != backend)
+        return ML_BACKEND_STATUS_INVALID_STATE;
+    if (c->_handle == a->_handle || c->_handle == b->_handle)
+        return ML_BACKEND_STATUS_INVALID_ARGUMENT;
+    status = ml_backend_gemm_buffer_size(m, k, &a_size);
+    if (status != ML_BACKEND_STATUS_OK) return status;
+    status = ml_backend_gemm_buffer_size(k, n, &b_size);
+    if (status != ML_BACKEND_STATUS_OK) return status;
+    status = ml_backend_gemm_buffer_size(m, n, &c_size);
+    if (status != ML_BACKEND_STATUS_OK) return status;
+    if (a->size_bytes < a_size || b->size_bytes < b_size ||
+        c->size_bytes < c_size)
+        return ML_BACKEND_STATUS_INVALID_ARGUMENT;
+    operations = (const ml_backend_operations*)backend->_operations;
+    return operations->gemm_f32(backend,
+                                a->_handle,
+                                b->_handle,
+                                c,
+                                m,
+                                n,
+                                k);
 }
 
 ml_backend_status ml_backend_mock_set_fault(

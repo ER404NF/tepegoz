@@ -19,3 +19,8 @@ ml_backend_status ml_backend_cuda_init(ml_backend* staged_backend,
     (void)device_index;
     return ML_BACKEND_STATUS_UNAVAILABLE;
 }
+
+ml_backend_status ml_backend_cuda_test_fail_next_gemm(ml_backend* backend) {
+    (void)backend;
+    return ML_BACKEND_STATUS_UNAVAILABLE;
+}

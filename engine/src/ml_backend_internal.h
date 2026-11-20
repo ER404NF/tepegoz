@@ -3,6 +3,14 @@
 
 #include "ml_backend.h"
 
+#define ML_BACKEND_MAGIC UINT64_C(0x54455a4241434b31)
+#define ML_DEVICE_BUFFER_MAGIC UINT64_C(0x54455a4255464631)
+#define ML_BACKEND_NO_MOCK_FAULT (-1)
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 typedef struct {
     ml_backend_status (*allocate)(ml_backend* backend,
                                   size_t size_bytes,
@@ -19,6 +27,13 @@ typedef struct {
                                       size_t source_offset,
                                       size_t size_bytes);
     ml_backend_status (*synchronize)(ml_backend* backend);
+    ml_backend_status (*gemm_f32)(ml_backend* backend,
+                                  const void* a,
+                                  const void* b,
+                                  ml_device_buffer* c,
+                                  size_t m,
+                                  size_t n,
+                                  size_t k);
     void (*destroy)(ml_backend* backend);
 } ml_backend_operations;
 
@@ -28,5 +43,10 @@ ml_backend_status ml_backend_cuda_device_info(
     ml_backend_device_info* out_info);
 ml_backend_status ml_backend_cuda_init(ml_backend* staged_backend,
                                        int device_index);
+ml_backend_status ml_backend_cuda_test_fail_next_gemm(ml_backend* backend);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

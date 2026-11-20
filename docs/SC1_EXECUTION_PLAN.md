@@ -5,14 +5,10 @@
 SC1 is **IN PROGRESS**. It is not complete, approved, or released. SCALE-0
 authorizes bounded single-device CUDA-first engineering on the existing RTX
 4060 Laptop GPU, with USD 0 additional spend and synthetic or explicitly
-governed fixtures. It does not authorize toolkit installation, hardware or
-cloud purchases, production data, pilot training, distributed execution,
-binary redistribution, or SC2 work.
-
-The current host does not have a CUDA Toolkit or a complete launchable MSVC
-C++/Windows SDK environment. Physical CUDA work therefore stops at the
-external prerequisite. The CPU-safe ABI and deterministic mock backend can
-continue without broadening authority.
+governed fixtures. The owner separately authorized the zero-cost Visual Studio,
+Windows SDK, and CUDA 13.4 toolchain repair on 2026-11-19. It does not authorize
+hardware or cloud purchases, production data, pilot training, distributed
+execution, binary redistribution, or SC2 work.
 
 ## Ordered delivery
 
@@ -21,8 +17,8 @@ continue without broadening authority.
 | 1A | Environment audit and explicit build gate | Hardware, driver, compiler, Toolkit, cuBLASLt and host-toolchain inventory; CPU-default configure; requested-CUDA failure | COMPLETE for the audited host |
 | 1B | Backend-neutral C ABI | Explicit enumeration/selection, identity/capabilities, checked byte sizing, allocation/free, H2D/D2H, synchronization and status mapping | IMPLEMENTED; local Debug/Release verified |
 | 1C | Deterministic fault backend | Allocation, H2D, D2H and synchronization failures with output/state preservation | IMPLEMENTED; local Debug/Release verified |
-| 2 | Optional CUDA runtime adapter | Physical device discovery, allocation/copy/sync, exact status translation, no CPU fallback | BLOCKED on separately authorized Toolkit/host-toolchain setup |
-| 3 | FP32 cuBLASLt GEMM | CPU known-answer and tolerance comparison, invalid-shape and fault coverage, benchmark identity | NOT STARTED |
+| 2 | Optional CUDA runtime adapter | Physical device discovery, allocation/copy/sync, exact status translation, no CPU fallback | IMPLEMENTED; physical Debug/Release verified |
+| 3 | FP32 cuBLASLt GEMM | CPU known-answer and tolerance comparison, invalid-shape and fault coverage, benchmark identity | IMPLEMENTED; bounded correctness evidence complete |
 | 4 | FP32 model operations | Embedding, normalization, attention, MLP, forward/backward and Adam conformance | NOT STARTED |
 | 5 | Mixed precision | BF16 capability gate, FP32 accumulation/master/Adam state; explicit FP16 loss scaling fallback | NOT STARTED |
 | 6 | End-to-end single-device evidence | Train/resume/infer, checkpoint compatibility, determinism envelope, leaks, non-finite rejection, measurements and 24-hour soak | NOT STARTED |
@@ -71,7 +67,8 @@ substitute for those results.
 
 ## Immediate next action
 
-Obtain explicit owner confirmation before installing or repairing the NVIDIA
-CUDA Toolkit and Visual Studio C++/Windows SDK prerequisites. After those
-prerequisites exist, re-audit exact versions, implement the isolated CUDA
-adapter, and begin with physical discovery plus a byte-exact H2D/D2H roundtrip.
+Enable the installed NVIDIA WDDM debugger interface and obtain a clean Compute
+Sanitizer memcheck result. Then add the first FP32 model-operation conformance
+slice without beginning mixed precision or SC2. SC1 remains in progress until
+the remaining model operations, end-to-end GPU workflows, benchmarks, and soak
+evidence satisfy the roadmap and receive separate owner approval.

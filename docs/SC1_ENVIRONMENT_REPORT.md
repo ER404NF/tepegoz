@@ -2,86 +2,102 @@
 
 ## Audit boundary
 
-Audited locally on 2026-11-19 in Europe/Rome without installing, updating, or
-modifying drivers, toolchains, SDKs, system settings, or hardware. The audit is
-a point-in-time inventory, not proof that TEPEGOZ has executed on the GPU.
+Audited and brought up locally on 2026-11-19 through 2026-11-20 in
+Europe/Rome under the owner's zero-cost toolchain authorization. The work used
+official Microsoft and NVIDIA installers, did not replace the GPU driver, and
+did not reboot the host. Evidence is limited to the versions, device, shapes,
+and tests recorded here.
 
-## Host and accelerator
+## Host and installed toolchain
 
-| Item | Observed value | Interpretation |
-| --- | --- | --- |
-| Operating system | Windows 11 Home x64, version/build 10.0.26200 | Authorized Windows single-device development host |
-| GPU | NVIDIA GeForce RTX 4060 Laptop GPU | Approved bring-up device only |
-| Reported device memory | 8188 MiB | Approximately 8 GB; not enough to accept the 86.99M pilot shape without measurements |
-| Compute capability | 8.9 | Ada-generation CUDA capability reported by the driver tools |
-| Driver | 617.42, WDDM | Installed display/compute driver |
-| `nvidia-smi` CUDA field | 13.4 | Driver API compatibility indicator, not an installed Toolkit version |
-| Audit-time GPU use | About 1814 MiB by display/app processes | Not TEPEGOZ accelerator evidence |
-
-## Development prerequisites
-
-| Prerequisite | Observed state |
+| Item | Verified value |
 | --- | --- |
-| `nvcc` | Not found |
-| CUDA Toolkit directory | Not found under `C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA` |
-| CUDA registry record | Not found |
-| `CUDA_PATH`, `CUDACXX`, `CUDAHOSTCXX` | Unset |
-| cuBLASLt headers, import libraries, runtime DLLs | Not found |
-| CLion CMake/Ninja | CMake 3.30.5 and Ninja 1.12.1 available |
-| MinGW C compiler | CLion-bundled GCC 13.1.0 works when its `bin` directory is on `PATH` |
-| MSVC compiler binary | `cl.exe` 19.51.36252 exists in Visual Studio Build Tools 2026 |
-| MSVC developer environment | Incomplete/nonlaunchable; developer setup did not expose `cl.exe` |
-| Windows SDK headers/libraries | Not found; only Catalogs/Redist were present |
+| Operating system | Windows 11 Home x64, version/build 10.0.26200 |
+| GPU | NVIDIA GeForce RTX 4060 Laptop GPU, 8,585,216,000 bytes reported memory |
+| Compute capability | 8.9 |
+| GPU driver | 617.42, WDDM; unchanged by this work |
+| Visual Studio | Visual Studio Build Tools 2026 18.8.2, complete and launchable |
+| MSVC | 19.51.36252.0 for x64; toolset directory 14.51.36231 |
+| Windows SDK | 10.0.26100.0 |
+| CUDA Toolkit | 13.4.3 installed at `C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v13.4` |
+| `nvcc` | 13.4.92 |
+| CUDA Runtime headers | `CUDA_VERSION` and `CUDART_VERSION` 13040 (13.4) |
+| cuBLAS/cuBLASLt headers | 13.8.0.4 |
+| Compute Sanitizer | 2026.3.0.0, build 38855100 |
+| CMake CUDA detection | NVIDIA 13.4.92; `CUDAToolkit` 13.4.92 |
+| Local build tools | CLion-bundled CMake 3.30.5 and Ninja 1.12.1 |
 
-The display driver and `nvidia-smi` CUDA field do not provide `nvcc`, CUDA
-headers, CUDA Runtime development libraries, or cuBLASLt development files.
-The existing MSVC compiler binary likewise does not constitute a usable CUDA
-host toolchain without a launchable C++ environment and Windows SDK.
+The Visual Studio repair installed exactly
+`Microsoft.VisualStudio.Workload.VCTools` and
+`Microsoft.VisualStudio.Component.Windows11SDK.26100`. The CUDA network
+installer selected `nvcc_13.4`, `crt_13.4`, `cudart_13.4`, `cublas_13.4`,
+`cublas_dev_13.4`, `sanitizer_13.4`, and
+`visual_studio_integration_13.4`. `nvvm_13.4` was then added because the first
+compiler probe proved that `nvcc` lacked its required `cicc.exe` component.
+Installer-selected dependencies such as CCCL were accepted only where required
+by those components. Nsight, profilers, samples, documentation, another GPU
+driver, CUDA 13.5, cloud resources, and paid software were not installed.
 
-## Reproduced build behavior
+## Installer integrity
 
-The default strict-warning MinGW build configures with
-`TEPEGOZ_ENABLE_CUDA=OFF`, compiles without CUDA dependencies, and passes all
-23 Debug and all 23 Release CTests.
-
-Requesting CUDA explicitly with:
-
-```powershell
-cmake -S . -B cmake-build-sc1-cuda-probe -G Ninja `
-  -DTEPEGOZ_ENABLE_CUDA=ON
-```
-
-fails during configuration because CMake cannot find a CUDA compiler. The
-diagnostic states that an NVIDIA CUDA Toolkit with `nvcc` is required and that
-the CPU-only build remains available only by explicitly configuring CUDA off.
-There is no silent CPU fallback.
-
-## Compatibility assessment
-
-NVIDIA's current Windows installation guide lists Visual Studio 2026/MSVC
-195x as supported by CUDA 13.5. The installed R615-series 617.42 driver aligns
-directly with the CUDA 13.4 driver branch; CUDA 13.x minor-version compatibility
-does not by itself install development tools or prove compatibility with every
-newer feature. A conservative future bring-up should use a Toolkit/driver/host
-compiler combination checked against NVIDIA's then-current support tables,
-with exact versions recorded before compilation.
+The Visual Studio bootstrapper SHA-256 was
+`6A3058C089E2564CAC188178CF918D4CCA106EA007F04C9F8BC52D7F5D7FE20F`,
+matching its Microsoft content-addressed URL, and its Authenticode signature
+was valid for Microsoft Corporation. The CUDA 13.4.3 network installer MD5 was
+`D6B3021287B34A014416FF6E99388D06`, matching NVIDIA's published checksum; its
+SHA-256 was
+`C4F4DCDE14545E878CDFA5769BAC46D751D64AD9F1476CB83B59BBBEC12EBF29`,
+and its Authenticode signature was valid for NVIDIA Corporation.
 
 Primary references:
 
+- <https://learn.microsoft.com/visualstudio/install/workload-component-id-vs-build-tools>
 - <https://docs.nvidia.com/cuda/cuda-installation-guide-microsoft-windows/>
-- <https://docs.nvidia.com/cuda/cuda-toolkit-release-notes/index.html>
+- <https://developer.download.nvidia.com/compute/cuda/13.4.3/docs/sidebar/md5sum.txt>
 
-## External prerequisite and stop condition
+## Physical execution evidence
 
-Physical CUDA discovery, copies, synchronization, cuBLASLt GEMM, mixed
-precision, benchmarks, and soak testing are **BLOCKED** by missing development
-prerequisites. The exact external action is an owner-authorized installation or
-repair of:
+With `TEPEGOZ_ENABLE_CUDA=ON`, CMake selected
+`engine/src/ml_backend_cuda.cu`; CUDA selection did not fall back to CPU. The
+physical test enumerated the RTX 4060 Laptop GPU, reported capability 8.9,
+allocated device memory, completed a byte-exact 257-byte H2D/synchronize/D2H
+roundtrip, and rejected an impossible `SIZE_MAX` allocation while preserving
+the empty output handle.
 
-1. a compatible NVIDIA CUDA Toolkit containing `nvcc`, CUDA Runtime development
-   files, and cuBLASLt development files; and
-2. a complete, launchable Visual Studio C++ build environment with a compatible
-   Windows SDK.
+The FP32 row-major cuBLASLt test multiplied a 2x3 matrix by a 3x2 matrix and
+matched both the known answer `[0, -8.25; 9.125, -4]` and the CPU reference.
+The named comparison bounds are absolute tolerance `1e-5` plus relative
+tolerance `1e-5`. An internal one-shot cuBLASLt failure seam proved that the
+destination remains unchanged and all temporary descriptors/allocations are
+cleaned sufficiently for the immediately following GEMM to succeed.
 
-No such installation or repair was authorized or performed. SC1 therefore
-remains IN PROGRESS, with Approval and Release unset.
+Fresh MSVC warnings-as-errors results:
+
+| Configuration | Result |
+| --- | --- |
+| CPU-only Debug | 23/23 CTests passed |
+| CPU-only Release | 23/23 CTests passed |
+| CUDA Debug | 24/24 CTests passed |
+| CUDA Release | 24/24 CTests passed |
+
+Compute Sanitizer 2026.3 initially reported zero leaked bytes but could not
+establish valid memcheck evidence because the NVIDIA WDDM debugger interface
+was disabled. Its installed `EnableDebuggerInterface.bat` requires an elevated
+registry update; the UAC action was not accepted during this session. The
+sanitizer gate therefore remains open and is not represented as a pass.
+
+## Reboot state
+
+No automatic reboot was performed. Visual Studio's final instance state says
+no reboot is required, but Windows Installer events 1029/1038 record a deferred
+restart for the updated Microsoft Visual C++ 2022 x86/x64 Minimum Runtime
+14.52.37029, and pending rename operations remain. A manual reboot is
+recommended after this bounded work; the compiler, linker, CPU tests, and CUDA
+tests were usable before that reboot.
+
+## Scope status
+
+This closes the physical discovery/copy/FP32 GEMM bring-up checkpoint only.
+SC1 remains **IN PROGRESS**, with Approval and Release unset. Transformer GPU
+kernels, mixed precision, performance claims, end-to-end GPU train/resume/
+infer, long-run leak/soak evidence, and SC2-SC4 are not complete.

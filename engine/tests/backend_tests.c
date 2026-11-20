@@ -1,5 +1,6 @@
 #include "ml_backend.h"
 
+#include <limits.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -75,6 +76,26 @@ static int test_enumeration_and_explicit_selection(void) {
     CHECK(memcmp(&info, &sentinel, sizeof(info)) == 0);
 
     count = 99u;
+#ifdef TEPEGOZ_HAS_CUDA
+    CHECK(ml_backend_device_count(ML_BACKEND_KIND_CUDA, &count) ==
+          ML_BACKEND_STATUS_OK);
+    CHECK(count > 0u && count <= (size_t)INT_MAX);
+    CHECK(ml_backend_device_info_at(ML_BACKEND_KIND_CUDA, 0, &info) ==
+          ML_BACKEND_STATUS_OK);
+    CHECK(info.kind == ML_BACKEND_KIND_CUDA);
+    CHECK(info.device_index == 0);
+    CHECK(info.name[0] != '\0');
+    info = sentinel;
+    CHECK(ml_backend_device_info_at(ML_BACKEND_KIND_CUDA,
+                                    (int)count,
+                                    &info) ==
+          ML_BACKEND_STATUS_INVALID_DEVICE);
+    CHECK(memcmp(&info, &sentinel, sizeof(info)) == 0);
+    CHECK(ml_backend_init(&backend, ML_BACKEND_KIND_CUDA, 0) ==
+          ML_BACKEND_STATUS_OK);
+    CHECK(ml_backend_is_valid(&backend));
+    CHECK(ml_backend_free(&backend) == ML_BACKEND_STATUS_OK);
+#else
     CHECK(ml_backend_device_count(ML_BACKEND_KIND_CUDA, &count) ==
           ML_BACKEND_STATUS_UNAVAILABLE);
     CHECK(count == 99u);
@@ -86,6 +107,7 @@ static int test_enumeration_and_explicit_selection(void) {
     CHECK(ml_backend_init(&backend, ML_BACKEND_KIND_CUDA, 0) ==
           ML_BACKEND_STATUS_UNAVAILABLE);
     CHECK(ml_backend_is_empty(&backend));
+#endif
     CHECK(ml_backend_init(&backend, (ml_backend_kind)999, 0) ==
           ML_BACKEND_STATUS_INVALID_ARGUMENT);
     CHECK(ml_backend_is_empty(&backend));
@@ -255,11 +277,124 @@ static int test_mock_failures_preserve_state(void) {
     return 1;
 }
 
+static int test_cpu_and_mock_gemm_contracts(void) {
+    const float a_values[6] = {1.0f, 2.0f, 3.0f,
+                               4.0f, 5.0f, 6.0f};
+    const float b_values[6] = {7.0f, 8.0f,
+                               9.0f, 10.0f,
+                               11.0f, 12.0f};
+    const float expected[4] = {58.0f, 64.0f, 139.0f, 154.0f};
+    const float sentinel[4] = {-1.0f, -2.0f, -3.0f, -4.0f};
+    float output[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    ml_backend backend;
+    ml_device_buffer a;
+    ml_device_buffer b;
+    ml_device_buffer c;
+    ml_backend_kind kinds[2] = {ML_BACKEND_KIND_CPU, ML_BACKEND_KIND_MOCK};
+    size_t kind_index;
+
+    for (kind_index = 0u; kind_index < 2u; ++kind_index) {
+        ml_backend_empty(&backend);
+        ml_device_buffer_empty(&a);
+        ml_device_buffer_empty(&b);
+        ml_device_buffer_empty(&c);
+        CHECK(ml_backend_init(&backend, kinds[kind_index], 0) ==
+              ML_BACKEND_STATUS_OK);
+        CHECK(ml_device_buffer_alloc(&backend, sizeof(a_values), &a) ==
+              ML_BACKEND_STATUS_OK);
+        CHECK(ml_device_buffer_alloc(&backend, sizeof(b_values), &b) ==
+              ML_BACKEND_STATUS_OK);
+        CHECK(ml_device_buffer_alloc(&backend, sizeof(sentinel), &c) ==
+              ML_BACKEND_STATUS_OK);
+        CHECK(ml_backend_copy_to_device(&backend,
+                                        &a,
+                                        0u,
+                                        a_values,
+                                        sizeof(a_values)) ==
+              ML_BACKEND_STATUS_OK);
+        CHECK(ml_backend_copy_to_device(&backend,
+                                        &b,
+                                        0u,
+                                        b_values,
+                                        sizeof(b_values)) ==
+              ML_BACKEND_STATUS_OK);
+        CHECK(ml_backend_copy_to_device(&backend,
+                                        &c,
+                                        0u,
+                                        sentinel,
+                                        sizeof(sentinel)) ==
+              ML_BACKEND_STATUS_OK);
+        CHECK(ml_backend_gemm_f32(&backend, &a, &b, &c, 2u, 2u, 3u) ==
+              ML_BACKEND_STATUS_OK);
+        CHECK(ml_backend_copy_to_host(&backend,
+                                      output,
+                                      &c,
+                                      0u,
+                                      sizeof(output)) ==
+              ML_BACKEND_STATUS_OK);
+        CHECK(memcmp(output, expected, sizeof(expected)) == 0);
+
+        CHECK(ml_backend_copy_to_device(&backend,
+                                        &c,
+                                        0u,
+                                        sentinel,
+                                        sizeof(sentinel)) ==
+              ML_BACKEND_STATUS_OK);
+        CHECK(ml_backend_gemm_f32(&backend, &a, &b, &c, 0u, 2u, 3u) ==
+              ML_BACKEND_STATUS_INVALID_ARGUMENT);
+        CHECK(ml_backend_gemm_f32(&backend,
+                                  &a,
+                                  &b,
+                                  &c,
+                                  SIZE_MAX,
+                                  2u,
+                                  3u) == ML_BACKEND_STATUS_OVERFLOW);
+        CHECK(ml_backend_gemm_f32(&backend, &a, &b, &a, 2u, 2u, 3u) ==
+              ML_BACKEND_STATUS_INVALID_ARGUMENT);
+        CHECK(ml_backend_copy_to_host(&backend,
+                                      output,
+                                      &c,
+                                      0u,
+                                      sizeof(output)) ==
+              ML_BACKEND_STATUS_OK);
+        CHECK(memcmp(output, sentinel, sizeof(sentinel)) == 0);
+
+        if (kinds[kind_index] == ML_BACKEND_KIND_MOCK) {
+            CHECK(ml_backend_mock_set_fault(&backend,
+                                            ML_BACKEND_MOCK_FAIL_GEMM,
+                                            1u) == ML_BACKEND_STATUS_OK);
+            CHECK(ml_backend_gemm_f32(&backend,
+                                      &a,
+                                      &b,
+                                      &c,
+                                      2u,
+                                      2u,
+                                      3u) ==
+                  ML_BACKEND_STATUS_DEVICE_ERROR);
+            CHECK(ml_backend_mock_reset_faults(&backend) ==
+                  ML_BACKEND_STATUS_OK);
+            CHECK(ml_backend_copy_to_host(&backend,
+                                          output,
+                                          &c,
+                                          0u,
+                                          sizeof(output)) ==
+                  ML_BACKEND_STATUS_OK);
+            CHECK(memcmp(output, sentinel, sizeof(sentinel)) == 0);
+        }
+        CHECK(ml_device_buffer_free(&backend, &c) == ML_BACKEND_STATUS_OK);
+        CHECK(ml_device_buffer_free(&backend, &b) == ML_BACKEND_STATUS_OK);
+        CHECK(ml_device_buffer_free(&backend, &a) == ML_BACKEND_STATUS_OK);
+        CHECK(ml_backend_free(&backend) == ML_BACKEND_STATUS_OK);
+    }
+    return 1;
+}
+
 int main(void) {
     if (!test_status_and_size_contracts() ||
         !test_enumeration_and_explicit_selection() ||
         !test_cpu_buffer_ownership_and_roundtrip() ||
-        !test_mock_failures_preserve_state()) return 1;
+        !test_mock_failures_preserve_state() ||
+        !test_cpu_and_mock_gemm_contracts()) return 1;
     (void)puts("SC1 BACKEND BOUNDARY RESULT: PASS");
     return 0;
 }
