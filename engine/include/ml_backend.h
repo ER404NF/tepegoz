@@ -49,7 +49,8 @@ typedef enum {
     ML_BACKEND_MOCK_FAIL_LAYERNORM_FORWARD = 7,
     ML_BACKEND_MOCK_FAIL_LAYERNORM_BACKWARD = 8,
     ML_BACKEND_MOCK_FAIL_ATTENTION_FORWARD = 9,
-    ML_BACKEND_MOCK_FAIL_ATTENTION_BACKWARD = 10
+    ML_BACKEND_MOCK_FAIL_ATTENTION_BACKWARD = 10,
+    ML_BACKEND_MOCK_FAIL_RESIDUAL_ADD = 11
 } ml_backend_mock_operation;
 
 typedef struct {
@@ -82,7 +83,7 @@ typedef struct {
     char _name[ML_BACKEND_DEVICE_NAME_CAPACITY];
     int _mock_fail_operation;
     size_t _mock_fail_occurrence;
-    size_t _mock_operation_counts[11];
+    size_t _mock_operation_counts[12];
 } ml_backend;
 
 /*
@@ -318,6 +319,23 @@ ml_backend_status ml_backend_causal_attention_backward_f32(
     size_t sequence_length,
     size_t d_model,
     size_t n_heads);
+
+/*
+ * Elementwise FP32 residual add over a checked row-major matrix:
+ *   out = left + right.
+ * Inputs must be finite and may alias each other. out must not overlap either
+ * input, including partial overlap. Every result must fit finite FP32. Failure
+ * preserves out and its entire advertised capacity; success changes only the
+ * required matrix prefix and is synchronized before return. This operation is
+ * also the checked accumulation primitive for residual backward routing.
+ */
+ml_backend_status ml_backend_residual_add_f32(
+    ml_backend* backend,
+    const ml_device_buffer* left,
+    const ml_device_buffer* right,
+    ml_device_buffer* out,
+    size_t rows,
+    size_t columns);
 
 /*
  * Deterministic mock fault seam. occurrence is one-based and counts only the

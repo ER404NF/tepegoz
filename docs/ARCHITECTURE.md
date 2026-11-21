@@ -2464,6 +2464,19 @@ This closes partial-alias cases where a forged view began inside an input while
 advertising enough capacity to pass size validation. These checks are at the
 public boundary so CPU, mock, and CUDA dispatch share the same rule.
 
+Revision 5 adds checked FP32 residual addition as the shared forward residual
+and backward gradient-accumulation primitive. Both finite inputs are
+backend-owned row-major matrices with one checked shape. They may be the same
+buffer, but the destination may not overlap either input, including partial
+overlap. CPU/mock stage the complete result prefix before commit. CUDA stages
+the destination's complete advertised allocation, validates both inputs and
+every sum on device, synchronizes, and commits by one private handle swap.
+This preserves the destination prefix and oversized tail on numeric,
+allocation, launch, synchronization, and injected-operation failures. A
+separate residual-backward API would duplicate the same identity-plus-add
+operation without adding a distinct contract, so backward routing uses this
+primitive directly.
+
 ## Milestone gates
 
 `ml_milestone_gate.c` prints a PASS/FAIL report per milestone. Each gate

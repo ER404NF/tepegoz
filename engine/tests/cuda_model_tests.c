@@ -568,9 +568,95 @@ static int test_cuda_attention_operations(void) {
     return 1;
 }
 
+static int test_cuda_residual_operations(void) {
+    float left_values[6] = {1.0f, -2.0f, 3.0f, 4.0f, 5.0f, -6.0f};
+    const float right_values[6] = {0.5f, 2.0f, -3.0f, -1.0f, 0.25f, 6.0f};
+    const float sentinel[8] = {
+        -301.0f, -302.0f, -303.0f, -304.0f,
+        -305.0f, -306.0f, -307.0f, -308.0f
+    };
+    float cpu_values[8];
+    float gpu_values[8];
+    ml_backend cpu;
+    ml_backend gpu;
+    ml_device_buffer cpu_left;
+    ml_device_buffer cpu_right;
+    ml_device_buffer cpu_out;
+    ml_device_buffer gpu_left;
+    ml_device_buffer gpu_right;
+    ml_device_buffer gpu_out;
+
+    ml_backend_empty(&cpu);
+    ml_backend_empty(&gpu);
+    CHECK(ml_backend_init(&cpu, ML_BACKEND_KIND_CPU, 0) ==
+          ML_BACKEND_STATUS_OK);
+    CHECK(ml_backend_init(&gpu, ML_BACKEND_KIND_CUDA, 0) ==
+          ML_BACKEND_STATUS_OK);
+    CHECK(allocate_values(&cpu, left_values, sizeof(left_values), &cpu_left));
+    CHECK(allocate_values(&cpu, right_values, sizeof(right_values), &cpu_right));
+    CHECK(allocate_values(&cpu, sentinel, sizeof(sentinel), &cpu_out));
+    CHECK(allocate_values(&gpu, left_values, sizeof(left_values), &gpu_left));
+    CHECK(allocate_values(&gpu, right_values, sizeof(right_values), &gpu_right));
+    CHECK(allocate_values(&gpu, sentinel, sizeof(sentinel), &gpu_out));
+
+    CHECK(ml_backend_residual_add_f32(
+              &cpu, &cpu_left, &cpu_right, &cpu_out, 2u, 3u) ==
+          ML_BACKEND_STATUS_OK);
+    CHECK(ml_backend_residual_add_f32(
+              &gpu, &gpu_left, &gpu_right, &gpu_out, 2u, 3u) ==
+          ML_BACKEND_STATUS_OK);
+    CHECK(copy_to_host(&cpu, cpu_values, sizeof(cpu_values), &cpu_out));
+    CHECK(copy_to_host(&gpu, gpu_values, sizeof(gpu_values), &gpu_out));
+    CHECK(compare_values(gpu_values, cpu_values, 6u));
+    CHECK(gpu_values[6] == sentinel[6] && gpu_values[7] == sentinel[7]);
+
+    CHECK(ml_backend_copy_to_device(&gpu, &gpu_out, 0u, sentinel,
+                                    sizeof(sentinel)) == ML_BACKEND_STATUS_OK);
+    left_values[0] = FLT_MAX;
+    CHECK(ml_backend_copy_to_device(&gpu, &gpu_left, 0u, left_values,
+                                    sizeof(left_values)) == ML_BACKEND_STATUS_OK);
+    CHECK(ml_backend_residual_add_f32(
+              &gpu, &gpu_left, &gpu_left, &gpu_out, 2u, 3u) ==
+          ML_BACKEND_STATUS_INVALID_STATE);
+    left_values[0] = 1.0f;
+    CHECK(ml_backend_copy_to_device(&gpu, &gpu_left, 0u, left_values,
+                                    sizeof(left_values)) == ML_BACKEND_STATUS_OK);
+    CHECK(ml_backend_cuda_test_fail_next_temporary_allocation(&gpu, 2u) ==
+          ML_BACKEND_STATUS_OK);
+    CHECK(ml_backend_residual_add_f32(
+              &gpu, &gpu_left, &gpu_right, &gpu_out, 2u, 3u) ==
+          ML_BACKEND_STATUS_OUT_OF_MEMORY);
+    CHECK(ml_backend_cuda_test_fail_next_model_operation(
+              &gpu, ML_BACKEND_MOCK_FAIL_RESIDUAL_ADD) ==
+          ML_BACKEND_STATUS_OK);
+    CHECK(ml_backend_residual_add_f32(
+              &gpu, &gpu_left, &gpu_right, &gpu_out, 2u, 3u) ==
+          ML_BACKEND_STATUS_DEVICE_ERROR);
+    CHECK(copy_to_host(&gpu, gpu_values, sizeof(gpu_values), &gpu_out));
+    CHECK(memcmp(gpu_values, sentinel, sizeof(sentinel)) == 0);
+    CHECK(ml_backend_residual_add_f32(
+              &gpu, &gpu_left, &gpu_right, &gpu_out, 2u, 3u) ==
+          ML_BACKEND_STATUS_OK);
+    CHECK(copy_to_host(&gpu, gpu_values, sizeof(gpu_values), &gpu_out));
+    CHECK(compare_values(gpu_values, cpu_values, 6u));
+    CHECK(gpu_values[6] == sentinel[6] && gpu_values[7] == sentinel[7]);
+
+    CHECK(ml_device_buffer_free(&gpu, &gpu_out) == ML_BACKEND_STATUS_OK);
+    CHECK(ml_device_buffer_free(&gpu, &gpu_right) == ML_BACKEND_STATUS_OK);
+    CHECK(ml_device_buffer_free(&gpu, &gpu_left) == ML_BACKEND_STATUS_OK);
+    CHECK(ml_device_buffer_free(&cpu, &cpu_out) == ML_BACKEND_STATUS_OK);
+    CHECK(ml_device_buffer_free(&cpu, &cpu_right) == ML_BACKEND_STATUS_OK);
+    CHECK(ml_device_buffer_free(&cpu, &cpu_left) == ML_BACKEND_STATUS_OK);
+    CHECK(ml_backend_free(&gpu) == ML_BACKEND_STATUS_OK);
+    CHECK(ml_backend_free(&cpu) == ML_BACKEND_STATUS_OK);
+    (void)puts("CUDA FP32 RESIDUAL ADD: PASS");
+    return 1;
+}
+
 int main(void) {
     if (!test_cuda_model_operations() ||
-        !test_cuda_attention_operations()) return 1;
+        !test_cuda_attention_operations() ||
+        !test_cuda_residual_operations()) return 1;
     (void)puts("SC1 PHYSICAL CUDA MODEL OPERATIONS RESULT: PASS");
     return 0;
 }

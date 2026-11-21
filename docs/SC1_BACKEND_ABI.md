@@ -6,9 +6,9 @@
 SC1. It covers identity, capability queries, checked buffer sizes, buffer
 lifetime, host/device copies, synchronization, row-major FP32 GEMM, byte
 embedding gather/scatter-add, row-wise LayerNorm forward/backward, multi-head
-causal attention forward/backward, and deterministic fault injection. It does
-not yet expose general tensor views, streams, asynchronous execution, mixed
-precision, or checkpoint encoding.
+causal attention forward/backward, checked residual addition, and deterministic
+fault injection. It does not yet expose general tensor views, streams,
+asynchronous execution, mixed precision, or checkpoint encoding.
 
 The public header contains no CUDA, cuBLASLt, C++, driver, or operating-system
 types. The default build links a CUDA stub that returns `UNAVAILABLE` and
@@ -156,6 +156,24 @@ the original failure status is retained. Physical forward/backward comparison
 uses absolute `2e-5` plus relative `2e-5`, matching the reduction tolerance
 used by the preceding FP32 model-operation slice.
 
+## FP32 residual addition
+
+`ml_backend_residual_add_f32` performs one elementwise matrix addition and is
+the authoritative primitive for both forward residual connections and backward
+gradient accumulation. Rows and columns are positive and byte sizing is checked
+before dispatch. Both inputs must be finite, backend-owned FP32 buffers. They
+may alias each other, including being the same buffer; the output must not
+overlap either input, including partial overlap. Every sum must fit finite
+FP32.
+
+CPU/mock compute into staging storage before copying the required prefix. CUDA
+copies the output's complete advertised allocation to fresh device storage,
+validates and computes on device, explicitly synchronizes, and commits by one
+private handle swap. On every validation, numeric, allocation, execution, or
+synchronization failure, the original output prefix and oversized tail remain
+unchanged. A separate backward entry point is unnecessary because residual
+backward is identity routing plus the same checked accumulation operation.
+
 ## Status model
 
 The ABI distinguishes invalid arguments, invalid state, unavailable backend,
@@ -182,7 +200,8 @@ The mock backend uses host memory but has a distinct identity and explicit
 one-operation fault selection. `ml_backend_mock_set_fault` resets operation
 counters and fails the requested occurrence of allocation, H2D, D2H,
 synchronization, GEMM, embedding, or LayerNorm work.
-The model-operation selector also covers causal-attention forward and backward.
+The model-operation selector also covers causal-attention forward/backward and
+residual addition.
 `ml_backend_mock_reset_faults` clears the configured fault and counters. Fault
 controls reject CPU/CUDA handles.
 
@@ -224,11 +243,12 @@ answers, packed-layout checks, bad dimensions/indices, overflow, malformed and
 wrong-owner handles, undersized buffers, complete/partial aliases, non-finite
 rejection, allocation/execution faults, preservation, and reuse. It includes
 exact causal-attention forward/backward fixtures, multi-head isolation, exact
-masked-gradient behavior, and single-token forward/backward. `cuda_model_tests`
-compares physical embedding, LayerNorm, and causal-attention forward/backward
+masked-gradient behavior, single-token forward/backward, and residual known
+answers including input-input aliasing. `cuda_model_tests` compares physical
+embedding, LayerNorm, causal-attention forward/backward, and residual addition
 against the CPU oracle, verifies causal future-token isolation and oversized
 tails, then exercises non-finite intermediates, late temporary-allocation
-failure, injected forward/backward execution failure, cleanup, and reuse.
+failure, injected execution failure, cleanup, and reuse.
 Fresh MSVC and local GCC warnings-as-errors CPU-only Debug/Release suites pass
 24/24 each; physical CUDA Debug/Release suites pass 26/26 each. Compute
 Sanitizer instrumentation and hosted compiler/sanitizer evidence remain

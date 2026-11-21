@@ -90,6 +90,16 @@ failure, injected forward/backward execution failure, preservation, cleanup,
 and immediate backend reuse. The CUDA path performs the attention computation
 on device and never falls back to CPU.
 
+The following Phase 4 slice physically ran checked FP32 residual addition on
+the same GPU. Exact CPU and CUDA results match for a 2x3 matrix, including an
+oversized destination tail. Coverage permits the two inputs to alias while
+rejecting complete or partial output overlap, rejects non-finite inputs and
+finite-input sums outside FP32 range, and preserves the complete destination
+through a late temporary-allocation failure and an injected kernel failure.
+The same backend then succeeds immediately, demonstrating bounded cleanup and
+reuse. Residual backward uses this identical addition primitive for gradient
+accumulation rather than introducing a duplicate API.
+
 CMake now discovers the CUDA Runtime and cuBLASLt DLL directories below the
 selected Toolkit and injects them only into CUDA-enabled CTest children. From
 a PowerShell process with every CUDA Toolkit entry removed from its parent
@@ -144,9 +154,10 @@ tests were usable before that reboot.
 ## Scope status
 
 This closes the physical discovery/copy/FP32 GEMM checkpoint and the bounded
-embedding, normalization, and causal-attention portions of Phase 4 only. SC1
-remains **IN PROGRESS**, with Approval and Release unset. Residual/MLP,
-activation and optimizer kernels, complete FP32 model integration, mixed
+embedding, normalization, causal-attention, and residual-add portions of Phase
+4 only. SC1 remains **IN PROGRESS**, with Approval and Release unset. MLP
+activation/forward/backward and optimizer kernels, complete FP32 model
+integration, mixed
 precision, performance claims, end-to-end GPU train/resume/infer, clean
 instrumented memcheck, long-run leak/soak evidence, and SC2-SC4 are not
 complete.

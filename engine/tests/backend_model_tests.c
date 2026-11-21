@@ -830,6 +830,146 @@ static int test_attention_validation_and_faults(void) {
     return 1;
 }
 
+static int test_residual_known_answers(ml_backend_kind kind) {
+    const float left_values[6] = {1.0f, -2.0f, 3.0f, 4.0f, 5.0f, -6.0f};
+    const float right_values[6] = {0.5f, 2.0f, -3.0f, -1.0f, 0.25f, 6.0f};
+    const float expected[6] = {1.5f, 0.0f, 0.0f, 3.0f, 5.25f, 0.0f};
+    const float doubled[6] = {2.0f, -4.0f, 6.0f, 8.0f, 10.0f, -12.0f};
+    const float sentinel[8] = {
+        -31.0f, -32.0f, -33.0f, -34.0f,
+        -35.0f, -36.0f, -37.0f, -38.0f
+    };
+    float result[8];
+    ml_backend backend;
+    ml_device_buffer left;
+    ml_device_buffer right;
+    ml_device_buffer output;
+
+    ml_backend_empty(&backend);
+    CHECK(ml_backend_init(&backend, kind, 0) == ML_BACKEND_STATUS_OK);
+    CHECK(allocate_values(&backend, left_values, sizeof(left_values), &left));
+    CHECK(allocate_values(&backend, right_values, sizeof(right_values), &right));
+    CHECK(allocate_values(&backend, sentinel, sizeof(sentinel), &output));
+    CHECK(ml_backend_residual_add_f32(
+              &backend, &left, &right, &output, 2u, 3u) ==
+          ML_BACKEND_STATUS_OK);
+    CHECK(read_values(&backend, result, sizeof(result), &output));
+    CHECK(memcmp(result, expected, sizeof(expected)) == 0);
+    CHECK(result[6] == sentinel[6] && result[7] == sentinel[7]);
+
+    CHECK(ml_backend_copy_to_device(&backend, &output, 0u, sentinel,
+                                    sizeof(sentinel)) == ML_BACKEND_STATUS_OK);
+    CHECK(ml_backend_residual_add_f32(
+              &backend, &left, &left, &output, 2u, 3u) ==
+          ML_BACKEND_STATUS_OK);
+    CHECK(read_values(&backend, result, sizeof(result), &output));
+    CHECK(memcmp(result, doubled, sizeof(doubled)) == 0);
+    CHECK(result[6] == sentinel[6] && result[7] == sentinel[7]);
+
+    CHECK(ml_device_buffer_free(&backend, &output) == ML_BACKEND_STATUS_OK);
+    CHECK(ml_device_buffer_free(&backend, &right) == ML_BACKEND_STATUS_OK);
+    CHECK(ml_device_buffer_free(&backend, &left) == ML_BACKEND_STATUS_OK);
+    CHECK(ml_backend_free(&backend) == ML_BACKEND_STATUS_OK);
+    return 1;
+}
+
+static int test_residual_validation_and_faults(void) {
+    float left_values[4] = {1.0f, 2.0f, 3.0f, 4.0f};
+    const float right_values[4] = {5.0f, 6.0f, 7.0f, 8.0f};
+    const float sentinel[6] = {
+        -41.0f, -42.0f, -43.0f, -44.0f, -45.0f, -46.0f
+    };
+    const float expected[4] = {6.0f, 8.0f, 10.0f, 12.0f};
+    float result[6];
+    ml_backend backend;
+    ml_backend other_backend;
+    ml_device_buffer left;
+    ml_device_buffer right;
+    ml_device_buffer output;
+    ml_device_buffer undersized;
+    ml_device_buffer partial_alias;
+
+    ml_backend_empty(&backend);
+    ml_backend_empty(&other_backend);
+    CHECK(ml_backend_init(&backend, ML_BACKEND_KIND_MOCK, 0) ==
+          ML_BACKEND_STATUS_OK);
+    CHECK(ml_backend_init(&other_backend, ML_BACKEND_KIND_CPU, 0) ==
+          ML_BACKEND_STATUS_OK);
+    CHECK(allocate_values(&backend, left_values, sizeof(left_values), &left));
+    CHECK(allocate_values(&backend, right_values, sizeof(right_values), &right));
+    CHECK(allocate_values(&backend, sentinel, sizeof(sentinel), &output));
+    CHECK(allocate_values(&backend, sentinel, sizeof(float), &undersized));
+
+    CHECK(ml_backend_residual_add_f32(
+              &backend, &left, &right, &output, 0u, 4u) ==
+          ML_BACKEND_STATUS_INVALID_ARGUMENT);
+    CHECK(ml_backend_residual_add_f32(
+              &backend, &left, &right, &output,
+              (size_t)INT32_MAX + 1u, 1u) == ML_BACKEND_STATUS_OVERFLOW);
+    CHECK(ml_backend_residual_add_f32(
+              &backend, &left, &right, &undersized, 2u, 2u) ==
+          ML_BACKEND_STATUS_INVALID_ARGUMENT);
+    CHECK(ml_backend_residual_add_f32(
+              &other_backend, &left, &right, &output, 2u, 2u) ==
+          ML_BACKEND_STATUS_INVALID_STATE);
+    CHECK(ml_backend_residual_add_f32(
+              &backend, &left, &right, &left, 2u, 2u) ==
+          ML_BACKEND_STATUS_INVALID_ARGUMENT);
+    partial_alias = left;
+    partial_alias._handle =
+        (unsigned char*)left._handle + sizeof(float);
+    partial_alias.size_bytes = sizeof(left_values);
+    CHECK(ml_backend_residual_add_f32(
+              &backend, &left, &right, &partial_alias, 2u, 2u) ==
+          ML_BACKEND_STATUS_INVALID_ARGUMENT);
+
+    left_values[0] = NAN;
+    CHECK(ml_backend_copy_to_device(&backend, &left, 0u, left_values,
+                                    sizeof(left_values)) == ML_BACKEND_STATUS_OK);
+    CHECK(ml_backend_residual_add_f32(
+              &backend, &left, &right, &output, 2u, 2u) ==
+          ML_BACKEND_STATUS_INVALID_STATE);
+    left_values[0] = FLT_MAX;
+    CHECK(ml_backend_copy_to_device(&backend, &left, 0u, left_values,
+                                    sizeof(left_values)) == ML_BACKEND_STATUS_OK);
+    CHECK(ml_backend_residual_add_f32(
+              &backend, &left, &left, &output, 2u, 2u) ==
+          ML_BACKEND_STATUS_INVALID_STATE);
+    left_values[0] = 1.0f;
+    CHECK(ml_backend_copy_to_device(&backend, &left, 0u, left_values,
+                                    sizeof(left_values)) == ML_BACKEND_STATUS_OK);
+
+    CHECK(ml_backend_mock_set_fault(&backend,
+                                    ML_BACKEND_MOCK_FAIL_ALLOCATION,
+                                    1u) == ML_BACKEND_STATUS_OK);
+    CHECK(ml_backend_residual_add_f32(
+              &backend, &left, &right, &output, 2u, 2u) ==
+          ML_BACKEND_STATUS_OUT_OF_MEMORY);
+    CHECK(ml_backend_mock_set_fault(&backend,
+                                    ML_BACKEND_MOCK_FAIL_RESIDUAL_ADD,
+                                    1u) == ML_BACKEND_STATUS_OK);
+    CHECK(ml_backend_residual_add_f32(
+              &backend, &left, &right, &output, 2u, 2u) ==
+          ML_BACKEND_STATUS_DEVICE_ERROR);
+    CHECK(read_values(&backend, result, sizeof(result), &output));
+    CHECK(memcmp(result, sentinel, sizeof(sentinel)) == 0);
+    CHECK(ml_backend_mock_reset_faults(&backend) == ML_BACKEND_STATUS_OK);
+    CHECK(ml_backend_residual_add_f32(
+              &backend, &left, &right, &output, 2u, 2u) ==
+          ML_BACKEND_STATUS_OK);
+    CHECK(read_values(&backend, result, sizeof(result), &output));
+    CHECK(memcmp(result, expected, sizeof(expected)) == 0);
+    CHECK(result[4] == sentinel[4] && result[5] == sentinel[5]);
+
+    CHECK(ml_device_buffer_free(&backend, &undersized) == ML_BACKEND_STATUS_OK);
+    CHECK(ml_device_buffer_free(&backend, &output) == ML_BACKEND_STATUS_OK);
+    CHECK(ml_device_buffer_free(&backend, &right) == ML_BACKEND_STATUS_OK);
+    CHECK(ml_device_buffer_free(&backend, &left) == ML_BACKEND_STATUS_OK);
+    CHECK(ml_backend_free(&other_backend) == ML_BACKEND_STATUS_OK);
+    CHECK(ml_backend_free(&backend) == ML_BACKEND_STATUS_OK);
+    return 1;
+}
+
 int main(void) {
     if (!test_known_answers(ML_BACKEND_KIND_CPU) ||
         !test_known_answers(ML_BACKEND_KIND_MOCK) ||
@@ -837,7 +977,10 @@ int main(void) {
         !test_mock_faults_and_reuse() ||
         !test_attention_known_answers(ML_BACKEND_KIND_CPU) ||
         !test_attention_known_answers(ML_BACKEND_KIND_MOCK) ||
-        !test_attention_validation_and_faults()) return 1;
+        !test_attention_validation_and_faults() ||
+        !test_residual_known_answers(ML_BACKEND_KIND_CPU) ||
+        !test_residual_known_answers(ML_BACKEND_KIND_MOCK) ||
+        !test_residual_validation_and_faults()) return 1;
     (void)puts("SC1 FP32 MODEL OPERATIONS CPU RESULT: PASS");
     return 0;
 }

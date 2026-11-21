@@ -25,7 +25,7 @@ static int ml_backend_precision_is_valid(ml_backend_precision precision) {
 static int ml_backend_mock_operation_is_valid(
     ml_backend_mock_operation operation) {
     return operation >= ML_BACKEND_MOCK_FAIL_ALLOCATION &&
-           operation <= ML_BACKEND_MOCK_FAIL_ATTENTION_BACKWARD;
+           operation <= ML_BACKEND_MOCK_FAIL_RESIDUAL_ADD;
 }
 
 const char* ml_backend_status_to_string(ml_backend_status status) {
@@ -626,6 +626,42 @@ static ml_backend_status ml_host_causal_attention_backward_f32(
     return status;
 }
 
+static ml_backend_status ml_host_residual_add_f32(
+    ml_backend* backend,
+    const void* left_handle,
+    const void* right_handle,
+    ml_device_buffer* out,
+    size_t rows,
+    size_t columns) {
+    const size_t count = rows * columns;
+    const size_t size_bytes = count * sizeof(float);
+    const float* left = (const float*)left_handle;
+    const float* right = (const float*)right_handle;
+    float* staged = NULL;
+    size_t index;
+    ml_backend_status status;
+    if (!all_finite_f32(left, count) || !all_finite_f32(right, count))
+        return ML_BACKEND_STATUS_INVALID_STATE;
+    status = ml_host_allocate(backend, size_bytes, (void**)&staged);
+    if (status == ML_BACKEND_STATUS_OK && ml_backend_mock_should_fail(
+            backend, ML_BACKEND_MOCK_FAIL_RESIDUAL_ADD))
+        status = ML_BACKEND_STATUS_DEVICE_ERROR;
+    if (status == ML_BACKEND_STATUS_OK) {
+        for (index = 0u; index < count; ++index) {
+            const double value = (double)left[index] + (double)right[index];
+            if (!isfinite(value) || fabs(value) > (double)FLT_MAX) {
+                status = ML_BACKEND_STATUS_INVALID_STATE;
+                break;
+            }
+            staged[index] = (float)value;
+        }
+    }
+    if (status == ML_BACKEND_STATUS_OK)
+        memcpy(out->_handle, staged, size_bytes);
+    free(staged);
+    return status;
+}
+
 static void ml_host_destroy(ml_backend* backend) {
     (void)backend;
 }
@@ -643,6 +679,7 @@ static const ml_backend_operations g_host_operations = {
     ml_host_layernorm_backward_f32,
     ml_host_causal_attention_f32,
     ml_host_causal_attention_backward_f32,
+    ml_host_residual_add_f32,
     ml_host_destroy
 };
 
@@ -1451,6 +1488,39 @@ ml_backend_status ml_backend_causal_attention_backward_f32(
                                                       sequence_length,
                                                       d_model,
                                                       n_heads);
+}
+
+ml_backend_status ml_backend_residual_add_f32(
+    ml_backend* backend,
+    const ml_device_buffer* left,
+    const ml_device_buffer* right,
+    ml_device_buffer* out,
+    size_t rows,
+    size_t columns) {
+    const ml_backend_operations* operations;
+    size_t matrix_bytes;
+    ml_backend_status status = ml_backend_matrix_size(
+        rows, columns, &matrix_bytes);
+    if (status != ML_BACKEND_STATUS_OK) return status;
+    if (!ml_backend_is_valid(backend)) return ML_BACKEND_STATUS_INVALID_STATE;
+    status = ml_backend_validate_owned_buffer(backend, left, matrix_bytes);
+    if (status != ML_BACKEND_STATUS_OK) return status;
+    status = ml_backend_validate_owned_buffer(backend, right, matrix_bytes);
+    if (status != ML_BACKEND_STATUS_OK) return status;
+    status = ml_backend_validate_owned_buffer(backend, out, matrix_bytes);
+    if (status != ML_BACKEND_STATUS_OK) return status;
+    if (ml_backend_buffer_ranges_overlap(
+            out, matrix_bytes, left, matrix_bytes) ||
+        ml_backend_buffer_ranges_overlap(
+            out, matrix_bytes, right, matrix_bytes))
+        return ML_BACKEND_STATUS_INVALID_ARGUMENT;
+    operations = (const ml_backend_operations*)backend->_operations;
+    return operations->residual_add_f32(backend,
+                                         left->_handle,
+                                         right->_handle,
+                                         out,
+                                         rows,
+                                         columns);
 }
 
 ml_backend_status ml_backend_mock_set_fault(

@@ -88,6 +88,13 @@ typedef struct {
         size_t sequence_length,
         size_t d_model,
         size_t n_heads);
+    ml_backend_status (*residual_add_f32)(
+        ml_backend* backend,
+        const void* left,
+        const void* right,
+        ml_device_buffer* out,
+        size_t rows,
+        size_t columns);
     void (*destroy)(ml_backend* backend);
 } ml_backend_operations;
 

@@ -19,7 +19,7 @@ execution, binary redistribution, or SC2 work.
 | 1C | Deterministic fault backend | Allocation, H2D, D2H and synchronization failures with output/state preservation | IMPLEMENTED; local Debug/Release verified |
 | 2 | Optional CUDA runtime adapter | Physical device discovery, allocation/copy/sync, exact status translation, no CPU fallback | IMPLEMENTED; physical Debug/Release verified |
 | 3 | FP32 cuBLASLt GEMM | CPU known-answer and tolerance comparison, invalid-shape and fault coverage, benchmark identity | IMPLEMENTED; bounded correctness evidence complete |
-| 4 | FP32 model operations | Embedding, normalization, attention, MLP, forward/backward and Adam conformance | IN PROGRESS; embedding, LayerNorm, and causal attention forward/backward verified |
+| 4 | FP32 model operations | Embedding, normalization, attention, MLP, forward/backward and Adam conformance | IN PROGRESS; embedding, LayerNorm, causal attention forward/backward, and residual add verified |
 | 5 | Mixed precision | BF16 capability gate, FP32 accumulation/master/Adam state; explicit FP16 loss scaling fallback | NOT STARTED |
 | 6 | End-to-end single-device evidence | Train/resume/infer, checkpoint compatibility, determinism envelope, leaks, non-finite rejection, measurements and 24-hour soak | NOT STARTED |
 
@@ -46,8 +46,8 @@ separate owner approval.
 - CPU and mock advertise FP32 only. Precision capability is queried rather
   than inferred from backend kind.
 - CUDA-specific types and headers must remain outside public C headers.
-- FP32 embedding, LayerNorm, and causal attention operations use backend-owned
-  buffers and CPU reference computations as the numerical oracle. Their
+- FP32 embedding, LayerNorm, causal attention, and residual-add operations use
+  backend-owned buffers and CPU reference computations as the numerical oracle. Their
   validation, numerical, allocation, and injected-device failures preserve
   outputs. LayerNorm backward commits one packed `dx`/`dgamma`/`dbeta` buffer;
   causal-attention backward similarly commits packed `dQ`/`dK`/`dV`, giving
@@ -56,6 +56,10 @@ separate owner approval.
   requires exact `d_model / n_heads` divisibility, isolates every batch/head,
   and applies the causal mask before stable row-wise softmax. Masked future
   positions contribute neither probability nor backward gradient.
+- Residual addition permits its two finite inputs to alias, rejects any output
+  overlap, validates finite FP32 sums, and preserves the complete advertised
+  output allocation on failure. The same operation is the checked backward
+  gradient-accumulation primitive.
 
 The detailed function-by-function rules are in `SC1_BACKEND_ABI.md`.
 
@@ -77,10 +81,11 @@ substitute for those results.
 
 ## Immediate next action
 
-Phase 4 now covers byte embedding gather/scatter-add, LayerNorm, and causal
-attention forward/backward on CPU, mock, and the physical RTX 4060. Continue
-in dependency order with residual/MLP and activation operations, optimizer
-coverage, and complete FP32 model integration. In parallel, the user must run
+Phase 4 now covers byte embedding gather/scatter-add, LayerNorm, causal
+attention forward/backward, and residual addition on CPU, mock, and the
+physical RTX 4060. Continue in dependency order with ReLU and MLP
+forward/backward operations, optimizer coverage, and complete FP32 model
+integration. In parallel, the user must run
 the installed NVIDIA WDDM debugger-interface script as Administrator before a
 genuinely instrumented Compute Sanitizer memcheck can be obtained. Do not begin
 mixed precision or SC2. SC1 remains in progress until all remaining model
