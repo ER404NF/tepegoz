@@ -19,7 +19,7 @@ execution, binary redistribution, or SC2 work.
 | 1C | Deterministic fault backend | Allocation, H2D, D2H and synchronization failures with output/state preservation | IMPLEMENTED; local Debug/Release verified |
 | 2 | Optional CUDA runtime adapter | Physical device discovery, allocation/copy/sync, exact status translation, no CPU fallback | IMPLEMENTED; physical Debug/Release verified |
 | 3 | FP32 cuBLASLt GEMM | CPU known-answer and tolerance comparison, invalid-shape and fault coverage, benchmark identity | IMPLEMENTED; finite boundaries and transactional staging verified |
-| 4 | FP32 model operations | Embedding, normalization, attention, MLP, forward/backward and Adam conformance | IN PROGRESS; embedding, LayerNorm, causal attention, residual add, and ReLU forward/backward verified |
+| 4 | FP32 model operations | Embedding, normalization, attention, MLP, forward/backward and Adam conformance | IN PROGRESS; embedding, LayerNorm, causal attention, residual add, ReLU, and row-wise bias add verified |
 | 5 | Mixed precision | BF16 capability gate, FP32 accumulation/master/Adam state; explicit FP16 loss scaling fallback | NOT STARTED |
 | 6 | End-to-end single-device evidence | Train/resume/infer, checkpoint compatibility, determinism envelope, leaks, non-finite rejection, measurements and 24-hour soak | NOT STARTED |
 
@@ -63,6 +63,8 @@ separate owner approval.
 - ReLU forward/backward uses the existing transformer's strict-positive gate,
   defines the derivative at zero as zero, accepts aliased backward inputs, and
   preserves the complete output allocation on failure.
+- Row-wise bias addition checks finite matrix/vector inputs and finite broadcast
+  sums, rejects output overlap, and preserves the full output on failure.
 
 The detailed function-by-function rules are in `SC1_BACKEND_ABI.md`.
 

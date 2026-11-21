@@ -112,6 +112,11 @@ inputs and preserves the full destination across late temporary-allocation and
 injected forward/backward execution failures before immediate successful reuse.
 The CUDA implementation validates and computes on device without CPU fallback.
 
+The following MLP-prerequisite slice physically ran row-wise FP32 bias addition
+and matched the CPU oracle exactly. It covered broadcast behavior, oversized
+tails, FP32 result overflow, late allocation and injected execution failures,
+preservation, cleanup, and immediate reuse without CPU fallback.
+
 CMake now discovers the CUDA Runtime and cuBLASLt DLL directories below the
 selected Toolkit and injects them only into CUDA-enabled CTest children. From
 a PowerShell process with every CUDA Toolkit entry removed from its parent

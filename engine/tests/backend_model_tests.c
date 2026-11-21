@@ -1132,6 +1132,93 @@ static int test_relu_validation_and_faults(void) {
     return 1;
 }
 
+static int test_bias_add_contracts(ml_backend_kind kind) {
+    float input_values[6] = {1.0f, -2.0f, 3.0f, 4.0f, 5.0f, -6.0f};
+    float bias_values[3] = {0.5f, 2.0f, -3.0f};
+    const float expected[6] = {1.5f, 0.0f, 0.0f, 4.5f, 7.0f, -9.0f};
+    const float sentinel[8] = {
+        -71.0f, -72.0f, -73.0f, -74.0f,
+        -75.0f, -76.0f, -77.0f, -78.0f
+    };
+    float result[8];
+    ml_backend backend;
+    ml_device_buffer input;
+    ml_device_buffer bias;
+    ml_device_buffer output;
+    ml_device_buffer partial_alias;
+
+    ml_backend_empty(&backend);
+    CHECK(ml_backend_init(&backend, kind, 0) == ML_BACKEND_STATUS_OK);
+    CHECK(allocate_values(&backend, input_values, sizeof(input_values), &input));
+    CHECK(allocate_values(&backend, bias_values, sizeof(bias_values), &bias));
+    CHECK(allocate_values(&backend, sentinel, sizeof(sentinel), &output));
+    CHECK(ml_backend_bias_add_f32(
+              &backend, &input, &bias, &output, 2u, 3u) ==
+          ML_BACKEND_STATUS_OK);
+    CHECK(read_values(&backend, result, sizeof(result), &output));
+    CHECK(memcmp(result, expected, sizeof(expected)) == 0);
+    CHECK(result[6] == sentinel[6] && result[7] == sentinel[7]);
+
+    CHECK(ml_backend_copy_to_device(&backend, &output, 0u, sentinel,
+                                    sizeof(sentinel)) == ML_BACKEND_STATUS_OK);
+    CHECK(ml_backend_bias_add_f32(
+              &backend, &input, &bias, &input, 2u, 3u) ==
+          ML_BACKEND_STATUS_INVALID_ARGUMENT);
+    partial_alias = input;
+    partial_alias._handle = (unsigned char*)input._handle + sizeof(float);
+    partial_alias.size_bytes = sizeof(input_values);
+    CHECK(ml_backend_bias_add_f32(
+              &backend, &input, &bias, &partial_alias, 2u, 3u) ==
+          ML_BACKEND_STATUS_INVALID_ARGUMENT);
+    input_values[0] = NAN;
+    CHECK(ml_backend_copy_to_device(&backend, &input, 0u, input_values,
+                                    sizeof(input_values)) == ML_BACKEND_STATUS_OK);
+    CHECK(ml_backend_bias_add_f32(
+              &backend, &input, &bias, &output, 2u, 3u) ==
+          ML_BACKEND_STATUS_INVALID_STATE);
+    input_values[0] = FLT_MAX;
+    bias_values[0] = FLT_MAX;
+    CHECK(ml_backend_copy_to_device(&backend, &input, 0u, input_values,
+                                    sizeof(input_values)) == ML_BACKEND_STATUS_OK);
+    CHECK(ml_backend_copy_to_device(&backend, &bias, 0u, bias_values,
+                                    sizeof(bias_values)) == ML_BACKEND_STATUS_OK);
+    CHECK(ml_backend_bias_add_f32(
+              &backend, &input, &bias, &output, 2u, 3u) ==
+          ML_BACKEND_STATUS_INVALID_STATE);
+    input_values[0] = 1.0f;
+    bias_values[0] = 0.5f;
+    CHECK(ml_backend_copy_to_device(&backend, &input, 0u, input_values,
+                                    sizeof(input_values)) == ML_BACKEND_STATUS_OK);
+    CHECK(ml_backend_copy_to_device(&backend, &bias, 0u, bias_values,
+                                    sizeof(bias_values)) == ML_BACKEND_STATUS_OK);
+    if (kind == ML_BACKEND_KIND_MOCK) {
+        CHECK(ml_backend_mock_set_fault(&backend,
+                                        ML_BACKEND_MOCK_FAIL_ALLOCATION,
+                                        1u) == ML_BACKEND_STATUS_OK);
+        CHECK(ml_backend_bias_add_f32(
+                  &backend, &input, &bias, &output, 2u, 3u) ==
+              ML_BACKEND_STATUS_OUT_OF_MEMORY);
+        CHECK(ml_backend_mock_set_fault(&backend,
+                                        ML_BACKEND_MOCK_FAIL_BIAS_ADD,
+                                        1u) == ML_BACKEND_STATUS_OK);
+        CHECK(ml_backend_bias_add_f32(
+                  &backend, &input, &bias, &output, 2u, 3u) ==
+              ML_BACKEND_STATUS_DEVICE_ERROR);
+        CHECK(ml_backend_mock_reset_faults(&backend) == ML_BACKEND_STATUS_OK);
+    }
+    CHECK(read_values(&backend, result, sizeof(result), &output));
+    CHECK(memcmp(result, sentinel, sizeof(sentinel)) == 0);
+    CHECK(ml_backend_bias_add_f32(
+              &backend, &input, &bias, &output, 2u, 3u) ==
+          ML_BACKEND_STATUS_OK);
+
+    CHECK(ml_device_buffer_free(&backend, &output) == ML_BACKEND_STATUS_OK);
+    CHECK(ml_device_buffer_free(&backend, &bias) == ML_BACKEND_STATUS_OK);
+    CHECK(ml_device_buffer_free(&backend, &input) == ML_BACKEND_STATUS_OK);
+    CHECK(ml_backend_free(&backend) == ML_BACKEND_STATUS_OK);
+    return 1;
+}
+
 int main(void) {
     if (!test_known_answers(ML_BACKEND_KIND_CPU) ||
         !test_known_answers(ML_BACKEND_KIND_MOCK) ||
@@ -1145,7 +1232,9 @@ int main(void) {
         !test_residual_validation_and_faults() ||
         !test_relu_known_answers(ML_BACKEND_KIND_CPU) ||
         !test_relu_known_answers(ML_BACKEND_KIND_MOCK) ||
-        !test_relu_validation_and_faults()) return 1;
+        !test_relu_validation_and_faults() ||
+        !test_bias_add_contracts(ML_BACKEND_KIND_CPU) ||
+        !test_bias_add_contracts(ML_BACKEND_KIND_MOCK)) return 1;
     (void)puts("SC1 FP32 MODEL OPERATIONS CPU RESULT: PASS");
     return 0;
 }

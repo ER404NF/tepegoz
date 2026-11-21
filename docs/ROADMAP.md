@@ -2255,6 +2255,9 @@ composition: CPU GEMM previously wrote directly to the destination, and CPU/
 CUDA did not reject non-finite inputs or results. Both paths now stage output,
 enforce finite FP32 boundaries, preserve oversized tails on every tested
 failure, clean late CUDA allocation/library state, and support immediate reuse.
+Checked row-wise bias addition is also verified on CPU/mock and physical CUDA
+as the next MLP prerequisite, including broadcast known answers, finite-result
+enforcement, overlap rejection, fault preservation, and immediate reuse.
 
 - Device abstraction does not leak into model correctness APIs.
 - CPU reference path remains the numerical oracle.

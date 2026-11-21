@@ -7,9 +7,9 @@ SC1. It covers identity, capability queries, checked buffer sizes, buffer
 lifetime, host/device copies, synchronization, row-major FP32 GEMM, byte
 embedding gather/scatter-add, row-wise LayerNorm forward/backward, multi-head
 causal attention forward/backward, checked residual addition, ReLU
-forward/backward, and deterministic fault injection. It does not yet expose
-general tensor views, streams,
-asynchronous execution, mixed precision, or checkpoint encoding.
+forward/backward, row-wise bias addition, and deterministic fault injection.
+It does not yet expose general tensor views, streams, asynchronous execution,
+mixed precision, or checkpoint encoding.
 
 The public header contains no CUDA, cuBLASLt, C++, driver, or operating-system
 types. The default build links a CUDA stub that returns `UNAVAILABLE` and
@@ -193,6 +193,15 @@ complete advertised destination, validates inputs and computes on device,
 explicitly synchronizes, and commits by one private handle swap. Validation,
 allocation, execution, numeric, or synchronization failure preserves the
 original output prefix and oversized tail.
+
+## FP32 row-wise bias addition
+
+`ml_backend_bias_add_f32` broadcasts a finite `[columns]` bias across a finite
+`[rows, columns]` matrix. Both inputs are read-only and may alias each other;
+the output must not overlap either input. Every sum must fit finite FP32.
+CPU/mock and CUDA stage the result before commit, CUDA validates and computes
+on device, and every failure preserves the complete advertised output capacity.
+This is a verified MLP building block, not yet complete MLP composition.
 
 ## Status model
 

@@ -52,7 +52,8 @@ typedef enum {
     ML_BACKEND_MOCK_FAIL_ATTENTION_BACKWARD = 10,
     ML_BACKEND_MOCK_FAIL_RESIDUAL_ADD = 11,
     ML_BACKEND_MOCK_FAIL_RELU_FORWARD = 12,
-    ML_BACKEND_MOCK_FAIL_RELU_BACKWARD = 13
+    ML_BACKEND_MOCK_FAIL_RELU_BACKWARD = 13,
+    ML_BACKEND_MOCK_FAIL_BIAS_ADD = 14
 } ml_backend_mock_operation;
 
 typedef struct {
@@ -85,7 +86,7 @@ typedef struct {
     char _name[ML_BACKEND_DEVICE_NAME_CAPACITY];
     int _mock_fail_operation;
     size_t _mock_fail_occurrence;
-    size_t _mock_operation_counts[14];
+    size_t _mock_operation_counts[15];
 } ml_backend;
 
 /*
@@ -368,6 +369,22 @@ ml_backend_status ml_backend_relu_backward_f32(
     const ml_device_buffer* pre_activation,
     const ml_device_buffer* d_out,
     ml_device_buffer* d_input,
+    size_t rows,
+    size_t columns);
+
+/*
+ * Row-wise FP32 bias addition over a checked matrix:
+ *   out[row, column] = input[row, column] + bias[column].
+ * Inputs must be finite and may alias each other. out must not overlap either
+ * input, including partial overlap. Every result must fit finite FP32. Failure
+ * preserves out and its entire advertised capacity; success changes only the
+ * required matrix prefix and is synchronized before return.
+ */
+ml_backend_status ml_backend_bias_add_f32(
+    ml_backend* backend,
+    const ml_device_buffer* input,
+    const ml_device_buffer* bias,
+    ml_device_buffer* out,
     size_t rows,
     size_t columns);
 

@@ -108,6 +108,13 @@ typedef struct {
         ml_device_buffer* d_input,
         size_t rows,
         size_t columns);
+    ml_backend_status (*bias_add_f32)(
+        ml_backend* backend,
+        const void* input,
+        const void* bias,
+        ml_device_buffer* out,
+        size_t rows,
+        size_t columns);
     void (*destroy)(ml_backend* backend);
 } ml_backend_operations;
 

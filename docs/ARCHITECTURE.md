@@ -2498,6 +2498,13 @@ numeric scratch before its handle-swap commit. This closes partial-output and
 non-finite propagation risks before MLP composition; it does not by itself
 implement MLP forward/backward.
 
+Revision 7 adds row-wise FP32 bias addition as the next MLP dependency. It
+broadcasts one finite bias vector across a finite matrix, validates every sum
+in double precision, and retains the same no-output-overlap and transactional
+full-capacity staging rules on CPU/mock and CUDA. The operation is deliberately
+separate from GEMM so MLP composition can retain explicit intermediate failure
+boundaries and reuse it for both feedforward projections.
+
 ## Milestone gates
 
 `ml_milestone_gate.c` prints a PASS/FAIL report per milestone. Each gate
