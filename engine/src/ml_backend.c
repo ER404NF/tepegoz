@@ -169,20 +169,40 @@ static ml_backend_status ml_host_gemm_f32(ml_backend* backend,
                                            size_t k) {
     const float* a = (const float*)a_handle;
     const float* b = (const float*)b_handle;
-    float* c = (float*)c_buffer->_handle;
+    const size_t a_count = m * k;
+    const size_t b_count = k * n;
+    const size_t c_count = m * n;
+    const size_t c_bytes = c_count * sizeof(float);
+    float* staged = NULL;
     size_t row;
     size_t column;
     size_t inner;
-    if (ml_backend_mock_should_fail(backend, ML_BACKEND_MOCK_FAIL_GEMM))
-        return ML_BACKEND_STATUS_DEVICE_ERROR;
+    ml_backend_status status;
+    if (!all_finite_f32(a, a_count) || !all_finite_f32(b, b_count))
+        return ML_BACKEND_STATUS_INVALID_STATE;
+    status = ml_host_allocate(backend, c_bytes, (void**)&staged);
+    if (status == ML_BACKEND_STATUS_OK &&
+        ml_backend_mock_should_fail(backend, ML_BACKEND_MOCK_FAIL_GEMM))
+        status = ML_BACKEND_STATUS_DEVICE_ERROR;
+    if (status != ML_BACKEND_STATUS_OK) {
+        free(staged);
+        return status;
+    }
     for (row = 0u; row < m; ++row) {
         for (column = 0u; column < n; ++column) {
-            float sum = 0.0f;
+            double sum = 0.0;
             for (inner = 0u; inner < k; ++inner)
-                sum += a[row * k + inner] * b[inner * n + column];
-            c[row * n + column] = sum;
+                sum += (double)a[row * k + inner] *
+                       (double)b[inner * n + column];
+            if (!isfinite(sum) || fabs(sum) > (double)FLT_MAX) {
+                free(staged);
+                return ML_BACKEND_STATUS_INVALID_STATE;
+            }
+            staged[row * n + column] = (float)sum;
         }
     }
+    memcpy(c_buffer->_handle, staged, c_bytes);
+    free(staged);
     return ML_BACKEND_STATUS_OK;
 }
 
@@ -1031,6 +1051,8 @@ static ml_backend_status ml_backend_gemm_buffer_size(size_t rows,
                                                       size_t columns,
                                                       size_t* out_size) {
     size_t element_count;
+    if (rows > (size_t)INT_MAX || columns > (size_t)INT_MAX)
+        return ML_BACKEND_STATUS_OVERFLOW;
     if (rows > SIZE_MAX / columns) return ML_BACKEND_STATUS_OVERFLOW;
     element_count = rows * columns;
     return ml_backend_buffer_size(element_count, sizeof(float), out_size);

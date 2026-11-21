@@ -70,6 +70,10 @@ The named comparison bounds are absolute tolerance `1e-5` plus relative
 tolerance `1e-5`. An internal one-shot cuBLASLt failure seam proved that the
 destination remains unchanged and all temporary descriptors/allocations are
 cleaned sufficiently for the immediately following GEMM to succeed.
+The Phase 4 dependency audit subsequently added device-side finite input/result
+validation plus full-capacity staging. Physical tests reject NaN input, FP32
+result overflow, and late numeric-status allocation failure while preserving
+the destination and allowing the next GEMM to succeed.
 
 The first Phase 4 conformance slice physically ran byte embedding gather and
 deterministic repeated-index scatter-add plus LayerNorm forward/backward on the

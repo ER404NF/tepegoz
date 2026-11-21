@@ -84,16 +84,18 @@ must be queried; callers must not infer precision support from a device name.
 All dimensions are nonzero, all element and byte products are overflow checked,
 all three buffers must be large enough and owned by the selected backend, and
 the output must not overlap either input, including partial overlap. Failure
-preserves the output for every validated and injected failure path. Success is
-synchronized before return.
+preserves the output for every validated and injected failure path. Inputs and
+results must be finite FP32 values. Success is synchronized before return.
 
-CPU/mock use the C11 reference loop. CUDA uses independent row-major cuBLASLt
-layouts, zero workspace, FP32 compute, and a fresh device result allocation.
-After cuBLASLt, synchronization, and descriptor cleanup succeed, the old output
-allocation is released and the private handle is replaced as the non-fallible
-commit. The physical conformance bounds are absolute `1e-5` plus relative
-`1e-5`; these are correctness tolerances, not a claim of cross-device bitwise
-GEMM identity.
+CPU/mock compute into staging storage with double intermediates and reject a
+final value outside finite FP32 range before committing the result prefix.
+CUDA uses independent row-major cuBLASLt layouts, zero workspace, FP32 compute,
+device-side finite input/result validation, and a fresh full-capacity device
+result allocation. After validation, cuBLASLt, synchronization, descriptor
+cleanup, and numeric-status cleanup succeed, the old output allocation is
+released and the private handle is replaced as the non-fallible commit. The
+physical conformance bounds are absolute `1e-5` plus relative `1e-5`; these are
+correctness tolerances, not a claim of cross-device bitwise GEMM identity.
 
 If an output buffer is larger than the required result prefix, transactional
 staging preserves the buffer's full allocation and unchanged tail. A successful
@@ -250,7 +252,9 @@ roundtrip, bounds rejection, wrong-owner rejection, live-buffer backend-free
 rejection, safe repeated buffer/backend free, and fault-injected allocation,
 H2D, D2H, synchronization, and GEMM behavior. It also covers the CPU known
 answer, GEMM overflow/shape/complete-and-partial-alias rejection, and output
-preservation.
+preservation. GEMM tests also cover non-finite inputs/results, host staging
+allocation failure, late CUDA numeric-status allocation failure, cleanup, and
+reuse.
 
 `engine/tests/cuda_backend_tests.c` physically covers device identity and
 capability reporting, impossible-allocation cleanup, an exact 257-byte copy

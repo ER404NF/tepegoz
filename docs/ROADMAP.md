@@ -2250,6 +2250,12 @@ complete Phase 4 or SC1: MLP forward/backward composition, optimizer
 conformance, and complete FP32 model integration remain, followed by mixed
 precision and end-to-end evidence.
 
+The MLP dependency audit also repaired an inherited GEMM contract defect before
+composition: CPU GEMM previously wrote directly to the destination, and CPU/
+CUDA did not reject non-finite inputs or results. Both paths now stage output,
+enforce finite FP32 boundaries, preserve oversized tails on every tested
+failure, clean late CUDA allocation/library state, and support immediate reuse.
+
 - Device abstraction does not leak into model correctness APIs.
 - CPU reference path remains the numerical oracle.
 - Accelerated matmul, attention, normalization, optimizer and embedding kernels.

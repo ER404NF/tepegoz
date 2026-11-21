@@ -1,6 +1,8 @@
 #include "ml_backend.h"
 
+#include <float.h>
 #include <limits.h>
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -278,14 +280,14 @@ static int test_mock_failures_preserve_state(void) {
 }
 
 static int test_cpu_and_mock_gemm_contracts(void) {
-    const float a_values[6] = {1.0f, 2.0f, 3.0f,
-                               4.0f, 5.0f, 6.0f};
-    const float b_values[6] = {7.0f, 8.0f,
-                               9.0f, 10.0f,
-                               11.0f, 12.0f};
+    float a_values[6] = {1.0f, 2.0f, 3.0f,
+                         4.0f, 5.0f, 6.0f};
+    float b_values[6] = {7.0f, 8.0f,
+                         9.0f, 10.0f,
+                         11.0f, 12.0f};
     const float expected[4] = {58.0f, 64.0f, 139.0f, 154.0f};
-    const float sentinel[4] = {-1.0f, -2.0f, -3.0f, -4.0f};
-    float output[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    const float sentinel[5] = {-1.0f, -2.0f, -3.0f, -4.0f, -5.0f};
+    float output[5] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
     ml_backend backend;
     ml_device_buffer a;
     ml_device_buffer b;
@@ -334,6 +336,7 @@ static int test_cpu_and_mock_gemm_contracts(void) {
                                       sizeof(output)) ==
               ML_BACKEND_STATUS_OK);
         CHECK(memcmp(output, expected, sizeof(expected)) == 0);
+        CHECK(output[4] == sentinel[4]);
 
         CHECK(ml_backend_copy_to_device(&backend,
                                         &c,
@@ -372,7 +375,65 @@ static int test_cpu_and_mock_gemm_contracts(void) {
               ML_BACKEND_STATUS_OK);
         CHECK(memcmp(output, sentinel, sizeof(sentinel)) == 0);
 
+        a_values[0] = NAN;
+        CHECK(ml_backend_copy_to_device(&backend,
+                                        &a,
+                                        0u,
+                                        a_values,
+                                        sizeof(a_values)) ==
+              ML_BACKEND_STATUS_OK);
+        CHECK(ml_backend_gemm_f32(&backend, &a, &b, &c, 2u, 2u, 3u) ==
+              ML_BACKEND_STATUS_INVALID_STATE);
+        a_values[0] = FLT_MAX;
+        b_values[0] = 2.0f;
+        CHECK(ml_backend_copy_to_device(&backend,
+                                        &a,
+                                        0u,
+                                        a_values,
+                                        sizeof(a_values)) ==
+              ML_BACKEND_STATUS_OK);
+        CHECK(ml_backend_copy_to_device(&backend,
+                                        &b,
+                                        0u,
+                                        b_values,
+                                        sizeof(b_values)) ==
+              ML_BACKEND_STATUS_OK);
+        CHECK(ml_backend_gemm_f32(&backend, &a, &b, &c, 2u, 2u, 3u) ==
+              ML_BACKEND_STATUS_INVALID_STATE);
+        a_values[0] = 1.0f;
+        b_values[0] = 7.0f;
+        CHECK(ml_backend_copy_to_device(&backend,
+                                        &a,
+                                        0u,
+                                        a_values,
+                                        sizeof(a_values)) ==
+              ML_BACKEND_STATUS_OK);
+        CHECK(ml_backend_copy_to_device(&backend,
+                                        &b,
+                                        0u,
+                                        b_values,
+                                        sizeof(b_values)) ==
+              ML_BACKEND_STATUS_OK);
+        CHECK(ml_backend_copy_to_host(&backend,
+                                      output,
+                                      &c,
+                                      0u,
+                                      sizeof(output)) ==
+              ML_BACKEND_STATUS_OK);
+        CHECK(memcmp(output, sentinel, sizeof(sentinel)) == 0);
+
         if (kinds[kind_index] == ML_BACKEND_KIND_MOCK) {
+            CHECK(ml_backend_mock_set_fault(&backend,
+                                            ML_BACKEND_MOCK_FAIL_ALLOCATION,
+                                            1u) == ML_BACKEND_STATUS_OK);
+            CHECK(ml_backend_gemm_f32(&backend,
+                                      &a,
+                                      &b,
+                                      &c,
+                                      2u,
+                                      2u,
+                                      3u) ==
+                  ML_BACKEND_STATUS_OUT_OF_MEMORY);
             CHECK(ml_backend_mock_set_fault(&backend,
                                             ML_BACKEND_MOCK_FAIL_GEMM,
                                             1u) == ML_BACKEND_STATUS_OK);

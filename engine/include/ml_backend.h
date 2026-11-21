@@ -174,8 +174,11 @@ ml_backend_status ml_backend_synchronize(ml_backend* backend);
 /*
  * Row-major FP32 matrix multiplication: A[m x k] * B[k x n] -> C[m x n].
  * Dimensions must be nonzero and all checked byte sizes must fit size_t and
- * the supplied buffers. A, B, and C must belong to backend. Failure preserves
- * C byte-for-byte; success is complete and visible when the function returns.
+ * the supplied buffers. A, B, and C must belong to backend; C must not overlap
+ * either input, including partial overlap. Inputs and results must be finite
+ * FP32 values. Failure preserves C and its entire advertised capacity; success
+ * changes only the required matrix prefix and is visible when the function
+ * returns.
  */
 ml_backend_status ml_backend_gemm_f32(
     ml_backend* backend,

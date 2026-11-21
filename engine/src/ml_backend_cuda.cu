@@ -773,106 +773,143 @@ static ml_backend_status ml_cuda_gemm_f32(ml_backend* backend,
     cublasLtMatmulHeuristicResult_t heuristic;
     cublasLtOrder_t order = CUBLASLT_ORDER_ROW;
     size_t workspace_bytes = 0u;
+    const size_t a_count = m * k;
+    const size_t b_count = k * n;
+    const size_t c_count = m * n;
     int returned_results = 0;
+    int numeric_status_value = ML_CUDA_NUMERIC_OK;
+    int* numeric_status = nullptr;
     void* staged_result = nullptr;
     const float alpha = 1.0f;
     const float beta = 0.0f;
     ml_backend_status status = ml_cuda_select(backend);
     ml_backend_status cleanup_status = ML_BACKEND_STATUS_OK;
-    cublasStatus_t library_status;
+    cublasStatus_t library_status = CUBLAS_STATUS_SUCCESS;
     cublasStatus_t destroy_status;
     ml_cuda_context* context = static_cast<ml_cuda_context*>(backend->_context);
 
     std::memset(&heuristic, 0, sizeof(heuristic));
     if (status != ML_BACKEND_STATUS_OK) return status;
-    status = ml_cuda_runtime_status(cudaMalloc(&staged_result, c->size_bytes));
-    if (status != ML_BACKEND_STATUS_OK) return status;
-    status = ml_cuda_copy_status(cudaMemcpy(staged_result,
-                                            c->_handle,
-                                            c->size_bytes,
-                                            cudaMemcpyDeviceToDevice));
-    if (status != ML_BACKEND_STATUS_OK) {
-        (void)cudaFree(staged_result);
-        return status;
+    status = ml_cuda_stage_output(backend, c, &staged_result);
+    if (status == ML_BACKEND_STATUS_OK)
+        status = ml_cuda_temporary_allocate(
+            backend,
+            sizeof(*numeric_status),
+            reinterpret_cast<void**>(&numeric_status));
+    if (status == ML_BACKEND_STATUS_OK)
+        status = ml_cuda_runtime_status(
+            cudaMemset(numeric_status, 0, sizeof(*numeric_status)));
+    if (status == ML_BACKEND_STATUS_OK) {
+        ml_cuda_validate_finite_kernel<<<ml_cuda_block_count(a_count), 256>>>(
+            static_cast<const float*>(a), a_count, numeric_status);
+        status = ml_cuda_launch_status();
     }
-
-    library_status = cublasLtCreate(&handle);
-    if (library_status == CUBLAS_STATUS_SUCCESS)
-        library_status = cublasLtMatmulDescCreate(
-            &operation, CUBLAS_COMPUTE_32F, CUDA_R_32F);
-    if (library_status == CUBLAS_STATUS_SUCCESS)
-        library_status = cublasLtMatrixLayoutCreate(
-            &a_layout, CUDA_R_32F, m, k, k);
-    if (library_status == CUBLAS_STATUS_SUCCESS)
-        library_status = cublasLtMatrixLayoutCreate(
-            &b_layout, CUDA_R_32F, k, n, n);
-    if (library_status == CUBLAS_STATUS_SUCCESS)
-        library_status = cublasLtMatrixLayoutCreate(
-            &c_layout, CUDA_R_32F, m, n, n);
-    if (library_status == CUBLAS_STATUS_SUCCESS)
-        library_status = cublasLtMatrixLayoutSetAttribute(
-            a_layout,
-            CUBLASLT_MATRIX_LAYOUT_ORDER,
-            &order,
-            sizeof(order));
-    if (library_status == CUBLAS_STATUS_SUCCESS)
-        library_status = cublasLtMatrixLayoutSetAttribute(
-            b_layout,
-            CUBLASLT_MATRIX_LAYOUT_ORDER,
-            &order,
-            sizeof(order));
-    if (library_status == CUBLAS_STATUS_SUCCESS)
-        library_status = cublasLtMatrixLayoutSetAttribute(
-            c_layout,
-            CUBLASLT_MATRIX_LAYOUT_ORDER,
-            &order,
-            sizeof(order));
-    if (library_status == CUBLAS_STATUS_SUCCESS)
-        library_status = cublasLtMatmulPreferenceCreate(&preference);
-    if (library_status == CUBLAS_STATUS_SUCCESS)
-        library_status = cublasLtMatmulPreferenceSetAttribute(
-            preference,
-            CUBLASLT_MATMUL_PREF_MAX_WORKSPACE_BYTES,
-            &workspace_bytes,
-            sizeof(workspace_bytes));
-    if (library_status == CUBLAS_STATUS_SUCCESS &&
-        context != nullptr && context->fail_next_gemm != 0) {
-        context->fail_next_gemm = 0;
-        library_status = CUBLAS_STATUS_EXECUTION_FAILED;
+    if (status == ML_BACKEND_STATUS_OK) {
+        ml_cuda_validate_finite_kernel<<<ml_cuda_block_count(b_count), 256>>>(
+            static_cast<const float*>(b), b_count, numeric_status);
+        status = ml_cuda_launch_status();
     }
-    if (library_status == CUBLAS_STATUS_SUCCESS)
-        library_status = cublasLtMatmulAlgoGetHeuristic(handle,
-                                                        operation,
-                                                        a_layout,
-                                                        b_layout,
-                                                        c_layout,
-                                                        c_layout,
-                                                        preference,
-                                                        1,
-                                                        &heuristic,
-                                                        &returned_results);
-    if (library_status == CUBLAS_STATUS_SUCCESS && returned_results != 1)
-        library_status = CUBLAS_STATUS_NOT_SUPPORTED;
-    if (library_status == CUBLAS_STATUS_SUCCESS)
-        library_status = cublasLtMatmul(handle,
-                                        operation,
-                                        &alpha,
-                                        a,
-                                        a_layout,
-                                        b,
-                                        b_layout,
-                                        &beta,
-                                        staged_result,
-                                        c_layout,
-                                        staged_result,
-                                        c_layout,
-                                        &heuristic.algo,
-                                        nullptr,
-                                        0u,
-                                        nullptr);
-    status = ml_cublas_status(library_status);
     if (status == ML_BACKEND_STATUS_OK)
         status = ml_cuda_sync_status(cudaDeviceSynchronize());
+    if (status == ML_BACKEND_STATUS_OK)
+        status = ml_cuda_copy_status(cudaMemcpy(&numeric_status_value,
+                                                numeric_status,
+                                                sizeof(numeric_status_value),
+                                                cudaMemcpyDeviceToHost));
+    if (status == ML_BACKEND_STATUS_OK)
+        status = ml_cuda_numeric_status(numeric_status_value);
+
+    if (status == ML_BACKEND_STATUS_OK) {
+        library_status = cublasLtCreate(&handle);
+        if (library_status == CUBLAS_STATUS_SUCCESS)
+            library_status = cublasLtMatmulDescCreate(
+                &operation, CUBLAS_COMPUTE_32F, CUDA_R_32F);
+        if (library_status == CUBLAS_STATUS_SUCCESS)
+            library_status = cublasLtMatrixLayoutCreate(
+                &a_layout, CUDA_R_32F, m, k, k);
+        if (library_status == CUBLAS_STATUS_SUCCESS)
+            library_status = cublasLtMatrixLayoutCreate(
+                &b_layout, CUDA_R_32F, k, n, n);
+        if (library_status == CUBLAS_STATUS_SUCCESS)
+            library_status = cublasLtMatrixLayoutCreate(
+                &c_layout, CUDA_R_32F, m, n, n);
+        if (library_status == CUBLAS_STATUS_SUCCESS)
+            library_status = cublasLtMatrixLayoutSetAttribute(
+                a_layout,
+                CUBLASLT_MATRIX_LAYOUT_ORDER,
+                &order,
+                sizeof(order));
+        if (library_status == CUBLAS_STATUS_SUCCESS)
+            library_status = cublasLtMatrixLayoutSetAttribute(
+                b_layout,
+                CUBLASLT_MATRIX_LAYOUT_ORDER,
+                &order,
+                sizeof(order));
+        if (library_status == CUBLAS_STATUS_SUCCESS)
+            library_status = cublasLtMatrixLayoutSetAttribute(
+                c_layout,
+                CUBLASLT_MATRIX_LAYOUT_ORDER,
+                &order,
+                sizeof(order));
+        if (library_status == CUBLAS_STATUS_SUCCESS)
+            library_status = cublasLtMatmulPreferenceCreate(&preference);
+        if (library_status == CUBLAS_STATUS_SUCCESS)
+            library_status = cublasLtMatmulPreferenceSetAttribute(
+                preference,
+                CUBLASLT_MATMUL_PREF_MAX_WORKSPACE_BYTES,
+                &workspace_bytes,
+                sizeof(workspace_bytes));
+        if (library_status == CUBLAS_STATUS_SUCCESS &&
+            context != nullptr && context->fail_next_gemm != 0) {
+            context->fail_next_gemm = 0;
+            library_status = CUBLAS_STATUS_EXECUTION_FAILED;
+        }
+        if (library_status == CUBLAS_STATUS_SUCCESS)
+            library_status = cublasLtMatmulAlgoGetHeuristic(handle,
+                                                            operation,
+                                                            a_layout,
+                                                            b_layout,
+                                                            c_layout,
+                                                            c_layout,
+                                                            preference,
+                                                            1,
+                                                            &heuristic,
+                                                            &returned_results);
+        if (library_status == CUBLAS_STATUS_SUCCESS && returned_results != 1)
+            library_status = CUBLAS_STATUS_NOT_SUPPORTED;
+        if (library_status == CUBLAS_STATUS_SUCCESS)
+            library_status = cublasLtMatmul(handle,
+                                            operation,
+                                            &alpha,
+                                            a,
+                                            a_layout,
+                                            b,
+                                            b_layout,
+                                            &beta,
+                                            staged_result,
+                                            c_layout,
+                                            staged_result,
+                                            c_layout,
+                                            &heuristic.algo,
+                                            nullptr,
+                                            0u,
+                                            nullptr);
+        status = ml_cublas_status(library_status);
+    }
+    if (status == ML_BACKEND_STATUS_OK) {
+        ml_cuda_validate_finite_kernel<<<ml_cuda_block_count(c_count), 256>>>(
+            static_cast<const float*>(staged_result), c_count, numeric_status);
+        status = ml_cuda_launch_status();
+    }
+    if (status == ML_BACKEND_STATUS_OK)
+        status = ml_cuda_sync_status(cudaDeviceSynchronize());
+    if (status == ML_BACKEND_STATUS_OK)
+        status = ml_cuda_copy_status(cudaMemcpy(&numeric_status_value,
+                                                numeric_status,
+                                                sizeof(numeric_status_value),
+                                                cudaMemcpyDeviceToHost));
+    if (status == ML_BACKEND_STATUS_OK)
+        status = ml_cuda_numeric_status(numeric_status_value);
 
     if (preference != nullptr) {
         destroy_status = cublasLtMatmulPreferenceDestroy(preference);
@@ -905,6 +942,11 @@ static ml_backend_status ml_cuda_gemm_f32(ml_backend* backend,
             cleanup_status = ml_cublas_status(destroy_status);
     }
     if (status == ML_BACKEND_STATUS_OK) status = cleanup_status;
+    if (numeric_status != nullptr) {
+        cudaError_t free_status = cudaFree(numeric_status);
+        if (status == ML_BACKEND_STATUS_OK)
+            status = ml_cuda_runtime_status(free_status);
+    }
     if (status == ML_BACKEND_STATUS_OK) {
         status = ml_cuda_runtime_status(cudaFree(c->_handle));
         if (status == ML_BACKEND_STATUS_OK) {

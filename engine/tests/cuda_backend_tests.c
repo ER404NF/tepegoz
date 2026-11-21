@@ -1,6 +1,7 @@
 #include "ml_backend.h"
 #include "ml_backend_internal.h"
 
+#include <float.h>
 #include <limits.h>
 #include <math.h>
 #include <stdint.h>
@@ -128,11 +129,11 @@ static int allocate_matrix(ml_backend* backend,
 }
 
 static int test_cublaslt_gemm_against_cpu(void) {
-    const float a_values[6] = {1.25f, -2.0f, 0.5f,
-                               3.0f, 0.25f, -1.0f};
-    const float b_values[6] = {2.0f, -1.0f,
-                               0.5f, 4.0f,
-                               -3.0f, 2.0f};
+    float a_values[6] = {1.25f, -2.0f, 0.5f,
+                         3.0f, 0.25f, -1.0f};
+    float b_values[6] = {2.0f, -1.0f,
+                         0.5f, 4.0f,
+                         -3.0f, 2.0f};
     const float known_answer[4] = {0.0f, -8.25f, 9.125f, -4.0f};
     const float sentinel[5] = {
         101.0f, 102.0f, 103.0f, 104.0f, 105.0f
@@ -215,6 +216,64 @@ static int test_cublaslt_gemm_against_cpu(void) {
                               0u,
                               2u,
                               3u) == ML_BACKEND_STATUS_INVALID_ARGUMENT);
+    a_values[0] = NAN;
+    CHECK(ml_backend_copy_to_device(&gpu,
+                                    &gpu_a,
+                                    0u,
+                                    a_values,
+                                    sizeof(a_values)) ==
+          ML_BACKEND_STATUS_OK);
+    CHECK(ml_backend_gemm_f32(&gpu,
+                              &gpu_a,
+                              &gpu_b,
+                              &gpu_c,
+                              2u,
+                              2u,
+                              3u) == ML_BACKEND_STATUS_INVALID_STATE);
+    a_values[0] = FLT_MAX;
+    b_values[0] = 2.0f;
+    CHECK(ml_backend_copy_to_device(&gpu,
+                                    &gpu_a,
+                                    0u,
+                                    a_values,
+                                    sizeof(a_values)) ==
+          ML_BACKEND_STATUS_OK);
+    CHECK(ml_backend_copy_to_device(&gpu,
+                                    &gpu_b,
+                                    0u,
+                                    b_values,
+                                    sizeof(b_values)) ==
+          ML_BACKEND_STATUS_OK);
+    CHECK(ml_backend_gemm_f32(&gpu,
+                              &gpu_a,
+                              &gpu_b,
+                              &gpu_c,
+                              2u,
+                              2u,
+                              3u) == ML_BACKEND_STATUS_INVALID_STATE);
+    a_values[0] = 1.25f;
+    b_values[0] = 2.0f;
+    CHECK(ml_backend_copy_to_device(&gpu,
+                                    &gpu_a,
+                                    0u,
+                                    a_values,
+                                    sizeof(a_values)) ==
+          ML_BACKEND_STATUS_OK);
+    CHECK(ml_backend_copy_to_device(&gpu,
+                                    &gpu_b,
+                                    0u,
+                                    b_values,
+                                    sizeof(b_values)) ==
+          ML_BACKEND_STATUS_OK);
+    CHECK(ml_backend_cuda_test_fail_next_temporary_allocation(&gpu, 2u) ==
+          ML_BACKEND_STATUS_OK);
+    CHECK(ml_backend_gemm_f32(&gpu,
+                              &gpu_a,
+                              &gpu_b,
+                              &gpu_c,
+                              2u,
+                              2u,
+                              3u) == ML_BACKEND_STATUS_OUT_OF_MEMORY);
     CHECK(ml_backend_cuda_test_fail_next_gemm(&gpu) ==
           ML_BACKEND_STATUS_OK);
     CHECK(ml_backend_gemm_f32(&gpu,

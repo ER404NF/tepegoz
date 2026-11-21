@@ -2488,6 +2488,16 @@ inputs on device, launches the activation kernel, synchronizes, and commits by
 one handle swap. Failures therefore preserve both the prefix and oversized
 tail. GELU/SwiGLU remain outside the current transformer contract.
 
+The Phase 4 dependency audit found that revision 2 GEMM was not yet safe to use
+inside a composite MLP: the host path wrote directly into caller storage and
+neither backend rejected non-finite inputs or results. The repaired host path
+computes into staging with double intermediates and commits only finite FP32
+results. CUDA now stages the full advertised destination, validates inputs and
+the cuBLASLt result on device, synchronizes, and releases all descriptors and
+numeric scratch before its handle-swap commit. This closes partial-output and
+non-finite propagation risks before MLP composition; it does not by itself
+implement MLP forward/backward.
+
 ## Milestone gates
 
 `ml_milestone_gate.c` prints a PASS/FAIL report per milestone. Each gate
