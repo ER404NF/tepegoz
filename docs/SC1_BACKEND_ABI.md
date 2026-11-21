@@ -5,9 +5,10 @@
 `engine/include/ml_backend.h` is the first backend-neutral C11 boundary for
 SC1. It covers identity, capability queries, checked buffer sizes, buffer
 lifetime, host/device copies, synchronization, row-major FP32 GEMM, byte
-embedding gather/scatter-add, row-wise LayerNorm forward/backward, and
-deterministic fault injection. It does not yet expose general tensor views,
-streams, asynchronous execution, mixed precision, or checkpoint encoding.
+embedding gather/scatter-add, row-wise LayerNorm forward/backward, multi-head
+causal attention forward/backward, and deterministic fault injection. It does
+not yet expose general tensor views, streams, asynchronous execution, mixed
+precision, or checkpoint encoding.
 
 The public header contains no CUDA, cuBLASLt, C++, driver, or operating-system
 types. The default build links a CUDA stub that returns `UNAVAILABLE` and
@@ -81,8 +82,9 @@ must be queried; callers must not infer precision support from a device name.
 `ml_backend_gemm_f32` computes row-major `A[m x k] * B[k x n] -> C[m x n]`.
 All dimensions are nonzero, all element and byte products are overflow checked,
 all three buffers must be large enough and owned by the selected backend, and
-the output must not alias either input. Failure preserves the output for every
-validated and injected failure path. Success is synchronized before return.
+the output must not overlap either input, including partial overlap. Failure
+preserves the output for every validated and injected failure path. Success is
+synchronized before return.
 
 CPU/mock use the C11 reference loop. CUDA uses independent row-major cuBLASLt
 layouts, zero workspace, FP32 compute, and a fresh device result allocation.
@@ -127,6 +129,33 @@ synchronization. Physical comparisons use absolute `2e-5` plus relative
 `2e-5`; the slightly wider bound than GEMM covers GPU/CPU reduction rounding
 in LayerNorm while remaining well below model-level acceptance tolerances.
 
+## FP32 causal attention
+
+`ml_backend_causal_attention_f32` implements scaled-dot-product causal
+attention over head-major FP32 buffers shaped
+`[batch_size, n_heads, sequence_length, d_model / n_heads]`. All dimensions
+are positive, `d_model` must be exactly divisible by `n_heads`, and every
+count and byte product is checked before allocation or launch. Each batch/head
+group is independent. Scores use the `1 / sqrt(d_head)` scale and a stable
+row-wise softmax over keys `0..query`; later keys have exact zero probability.
+
+Backward recomputes those probabilities and returns one checked packed buffer:
+`dQ`, followed by `dK`, followed by `dV`, each with the forward input shape.
+`ml_backend_causal_attention_backward_layout` reports both offsets and the
+total byte count. Packing makes the three gradients one transaction: finite
+validation, scratch allocation, execution, synchronization, and numeric checks
+all finish before a single private handle swap commits the result. Forward and
+backward outputs must not overlap any input, including partial overlap, and
+oversized destination tails retain their prior bytes.
+
+CPU/mock use an independent deterministic C11 reference loop. CUDA computes
+probabilities, outputs, score gradients, and Q/K/V gradients entirely on the
+device; it does not copy model values to the host or fall back to CPU. CUDA
+scratch probabilities and score gradients are released on every path while
+the original failure status is retained. Physical forward/backward comparison
+uses absolute `2e-5` plus relative `2e-5`, matching the reduction tolerance
+used by the preceding FP32 model-operation slice.
+
 ## Status model
 
 The ABI distinguishes invalid arguments, invalid state, unavailable backend,
@@ -153,6 +182,7 @@ The mock backend uses host memory but has a distinct identity and explicit
 one-operation fault selection. `ml_backend_mock_set_fault` resets operation
 counters and fails the requested occurrence of allocation, H2D, D2H,
 synchronization, GEMM, embedding, or LayerNorm work.
+The model-operation selector also covers causal-attention forward and backward.
 `ml_backend_mock_reset_faults` clears the configured fault and counters. Fault
 controls reject CPU/CUDA handles.
 
@@ -182,7 +212,8 @@ CUDA with output preservation, explicit identity and precision, byte-exact CPU
 roundtrip, bounds rejection, wrong-owner rejection, live-buffer backend-free
 rejection, safe repeated buffer/backend free, and fault-injected allocation,
 H2D, D2H, synchronization, and GEMM behavior. It also covers the CPU known
-answer, GEMM overflow/shape/alias rejection, and output preservation.
+answer, GEMM overflow/shape/complete-and-partial-alias rejection, and output
+preservation.
 
 `engine/tests/cuda_backend_tests.c` physically covers device identity and
 capability reporting, impossible-allocation cleanup, an exact 257-byte copy
@@ -190,11 +221,15 @@ roundtrip, the 2x3 by 3x2 FP32 cuBLASLt known answer, CPU comparison under the
 named tolerances, invalid shapes, injected cuBLASLt failure/output preservation,
 and successful reuse after cleanup. `backend_model_tests` adds CPU/mock known
 answers, packed-layout checks, bad dimensions/indices, overflow, malformed and
-wrong-owner handles, undersized buffers, aliases, non-finite rejection,
-allocation/execution faults, preservation, and reuse. `cuda_model_tests`
-compares physical embedding and LayerNorm forward/backward against the CPU
-oracle, then exercises invalid indices, non-finite input, temporary-allocation
-failure, injected kernel failure, cleanup, and reuse. Fresh MSVC and GCC
-warnings-as-errors CPU-only Debug/Release suites pass 24/24 each; physical
-CUDA Debug/Release suites pass 26/26 each. Compute Sanitizer instrumentation
-and hosted compiler/sanitizer evidence remain separate gates for the commit.
+wrong-owner handles, undersized buffers, complete/partial aliases, non-finite
+rejection, allocation/execution faults, preservation, and reuse. It includes
+exact causal-attention forward/backward fixtures, multi-head isolation, exact
+masked-gradient behavior, and single-token forward/backward. `cuda_model_tests`
+compares physical embedding, LayerNorm, and causal-attention forward/backward
+against the CPU oracle, verifies causal future-token isolation and oversized
+tails, then exercises non-finite intermediates, late temporary-allocation
+failure, injected forward/backward execution failure, cleanup, and reuse.
+Fresh MSVC and local GCC warnings-as-errors CPU-only Debug/Release suites pass
+24/24 each; physical CUDA Debug/Release suites pass 26/26 each. Compute
+Sanitizer instrumentation and hosted compiler/sanitizer evidence remain
+separate gates for the commit.

@@ -47,7 +47,9 @@ typedef enum {
     ML_BACKEND_MOCK_FAIL_EMBEDDING_LOOKUP = 5,
     ML_BACKEND_MOCK_FAIL_EMBEDDING_BACKWARD = 6,
     ML_BACKEND_MOCK_FAIL_LAYERNORM_FORWARD = 7,
-    ML_BACKEND_MOCK_FAIL_LAYERNORM_BACKWARD = 8
+    ML_BACKEND_MOCK_FAIL_LAYERNORM_BACKWARD = 8,
+    ML_BACKEND_MOCK_FAIL_ATTENTION_FORWARD = 9,
+    ML_BACKEND_MOCK_FAIL_ATTENTION_BACKWARD = 10
 } ml_backend_mock_operation;
 
 typedef struct {
@@ -80,7 +82,7 @@ typedef struct {
     char _name[ML_BACKEND_DEVICE_NAME_CAPACITY];
     int _mock_fail_operation;
     size_t _mock_fail_occurrence;
-    size_t _mock_operation_counts[9];
+    size_t _mock_operation_counts[11];
 } ml_backend;
 
 /*
@@ -260,6 +262,62 @@ ml_backend_status ml_backend_layernorm_backward_f32(
     size_t rows,
     size_t columns,
     float epsilon);
+
+/*
+ * Multi-head causal scaled-dot-product attention over head-major FP32 storage.
+ * q, k, v, and out each contain
+ *   [batch_size * n_heads * sequence_length, d_model / n_heads]
+ * in row-major order, with row
+ *   ((batch * n_heads + head) * sequence_length + position).
+ * All dimensions must be positive and d_model must be exactly divisible by
+ * n_heads.
+ * Inputs must be finite and out must not overlap an input, including partial
+ * overlap. Each batch/head is causally isolated. Failure preserves out and its
+ * entire advertised capacity; success is synchronized before return.
+ */
+ml_backend_status ml_backend_causal_attention_f32(
+    ml_backend* backend,
+    const ml_device_buffer* q,
+    const ml_device_buffer* k,
+    const ml_device_buffer* v,
+    ml_device_buffer* out,
+    size_t batch_size,
+    size_t sequence_length,
+    size_t d_model,
+    size_t n_heads);
+
+/*
+ * Checked packed layout for causal-attention backward: dQ, then dK, then dV,
+ * each with the same head-major shape as the forward inputs. The three output
+ * pointers must be non-null and distinct. Failure preserves them all.
+ */
+ml_backend_status ml_backend_causal_attention_backward_layout(
+    size_t batch_size,
+    size_t sequence_length,
+    size_t d_model,
+    size_t n_heads,
+    size_t* out_dk_offset_bytes,
+    size_t* out_dv_offset_bytes,
+    size_t* out_total_size_bytes);
+
+/*
+ * Backward for ml_backend_causal_attention_f32. q, k, v, and d_out are
+ * read-only head-major buffers. packed_out uses the layout above and must not
+ * overlap any input, including partial overlap. All inputs and intermediates
+ * must remain finite. The three gradients commit atomically through one packed
+ * allocation; every failure preserves packed_out and its unused tail.
+ */
+ml_backend_status ml_backend_causal_attention_backward_f32(
+    ml_backend* backend,
+    const ml_device_buffer* q,
+    const ml_device_buffer* k,
+    const ml_device_buffer* v,
+    const ml_device_buffer* d_out,
+    ml_device_buffer* packed_out,
+    size_t batch_size,
+    size_t sequence_length,
+    size_t d_model,
+    size_t n_heads);
 
 /*
  * Deterministic mock fault seam. occurrence is one-based and counts only the

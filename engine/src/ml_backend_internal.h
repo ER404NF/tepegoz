@@ -67,6 +67,27 @@ typedef struct {
         size_t rows,
         size_t columns,
         float epsilon);
+    ml_backend_status (*causal_attention_f32)(
+        ml_backend* backend,
+        const void* q,
+        const void* k,
+        const void* v,
+        ml_device_buffer* out,
+        size_t batch_size,
+        size_t sequence_length,
+        size_t d_model,
+        size_t n_heads);
+    ml_backend_status (*causal_attention_backward_f32)(
+        ml_backend* backend,
+        const void* q,
+        const void* k,
+        const void* v,
+        const void* d_out,
+        ml_device_buffer* packed_out,
+        size_t batch_size,
+        size_t sequence_length,
+        size_t d_model,
+        size_t n_heads);
     void (*destroy)(ml_backend* backend);
 } ml_backend_operations;
 

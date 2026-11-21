@@ -274,6 +274,219 @@ static __global__ void ml_cuda_layernorm_feature_grad_kernel(
     }
 }
 
+static __global__ void ml_cuda_attention_probabilities_kernel(
+    const float* q,
+    const float* k,
+    float* probabilities,
+    size_t group_count,
+    size_t sequence_length,
+    size_t head_dim,
+    int* status) {
+    size_t row = static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+    const size_t row_count = group_count * sequence_length;
+    const size_t stride = static_cast<size_t>(blockDim.x) * gridDim.x;
+    const double scale = 1.0 / sqrt(static_cast<double>(head_dim));
+    for (; row < row_count; row += stride) {
+        const size_t group = row / sequence_length;
+        const size_t query = row - group * sequence_length;
+        const size_t group_base = group * sequence_length;
+        float* probability_row = probabilities + row * sequence_length;
+        double maximum = -INFINITY;
+        double denominator = 0.0;
+        size_t key;
+        size_t channel;
+        for (key = 0u; key <= query; ++key) {
+            const size_t key_row = group_base + key;
+            double dot = 0.0;
+            double score;
+            for (channel = 0u; channel < head_dim; ++channel) {
+                dot += static_cast<double>(q[row * head_dim + channel]) *
+                       static_cast<double>(k[key_row * head_dim + channel]);
+            }
+            score = dot * scale;
+            if (!isfinite(score) || score > static_cast<double>(FLT_MAX) ||
+                score < -static_cast<double>(FLT_MAX)) {
+                ml_cuda_set_numeric_status(status, ML_CUDA_INVALID_STATE);
+                return;
+            }
+            probability_row[key] = static_cast<float>(score);
+            if (score > maximum) maximum = score;
+        }
+        for (key = 0u; key <= query; ++key) {
+            const double value = exp(
+                static_cast<double>(probability_row[key]) - maximum);
+            if (!isfinite(value)) {
+                ml_cuda_set_numeric_status(status, ML_CUDA_INVALID_STATE);
+                return;
+            }
+            probability_row[key] = static_cast<float>(value);
+            denominator += value;
+        }
+        if (!(denominator > 0.0) || !isfinite(denominator)) {
+            ml_cuda_set_numeric_status(status, ML_CUDA_INVALID_STATE);
+            return;
+        }
+        for (key = 0u; key <= query; ++key) {
+            probability_row[key] = static_cast<float>(
+                static_cast<double>(probability_row[key]) / denominator);
+        }
+        for (key = query + 1u; key < sequence_length; ++key)
+            probability_row[key] = 0.0f;
+    }
+}
+
+static __global__ void ml_cuda_attention_output_kernel(
+    const float* probabilities,
+    const float* v,
+    float* out,
+    size_t value_count,
+    size_t sequence_length,
+    size_t head_dim,
+    int* status) {
+    size_t index = static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+    const size_t stride = static_cast<size_t>(blockDim.x) * gridDim.x;
+    for (; index < value_count; index += stride) {
+        const size_t row = index / head_dim;
+        const size_t channel = index - row * head_dim;
+        const size_t group = row / sequence_length;
+        const size_t query = row - group * sequence_length;
+        const size_t group_base = group * sequence_length;
+        const float* probability_row =
+            probabilities + row * sequence_length;
+        double result = 0.0;
+        size_t key;
+        for (key = 0u; key <= query; ++key) {
+            result += static_cast<double>(probability_row[key]) *
+                      static_cast<double>(
+                          v[(group_base + key) * head_dim + channel]);
+        }
+        if (!isfinite(result) || result > static_cast<double>(FLT_MAX) ||
+            result < -static_cast<double>(FLT_MAX)) {
+            ml_cuda_set_numeric_status(status, ML_CUDA_INVALID_STATE);
+        } else {
+            out[index] = static_cast<float>(result);
+        }
+    }
+}
+
+static __global__ void ml_cuda_attention_scores_backward_kernel(
+    const float* probabilities,
+    const float* v,
+    const float* d_out,
+    float* d_scores,
+    size_t group_count,
+    size_t sequence_length,
+    size_t head_dim,
+    int* status) {
+    size_t row = static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+    const size_t row_count = group_count * sequence_length;
+    const size_t stride = static_cast<size_t>(blockDim.x) * gridDim.x;
+    const double scale = 1.0 / sqrt(static_cast<double>(head_dim));
+    for (; row < row_count; row += stride) {
+        const size_t group = row / sequence_length;
+        const size_t query = row - group * sequence_length;
+        const size_t group_base = group * sequence_length;
+        const float* probability_row =
+            probabilities + row * sequence_length;
+        float* score_row = d_scores + row * sequence_length;
+        double softmax_dot = 0.0;
+        size_t key;
+        size_t channel;
+        for (key = 0u; key <= query; ++key) {
+            const size_t key_row = group_base + key;
+            double d_attention = 0.0;
+            for (channel = 0u; channel < head_dim; ++channel) {
+                d_attention +=
+                    static_cast<double>(d_out[row * head_dim + channel]) *
+                    static_cast<double>(v[key_row * head_dim + channel]);
+            }
+            if (!isfinite(d_attention) ||
+                d_attention > static_cast<double>(FLT_MAX) ||
+                d_attention < -static_cast<double>(FLT_MAX)) {
+                ml_cuda_set_numeric_status(status, ML_CUDA_INVALID_STATE);
+                return;
+            }
+            score_row[key] = static_cast<float>(d_attention);
+            softmax_dot +=
+                static_cast<double>(probability_row[key]) * d_attention;
+        }
+        if (!isfinite(softmax_dot)) {
+            ml_cuda_set_numeric_status(status, ML_CUDA_INVALID_STATE);
+            return;
+        }
+        for (key = 0u; key <= query; ++key) {
+            const double score =
+                static_cast<double>(probability_row[key]) *
+                (static_cast<double>(score_row[key]) - softmax_dot) * scale;
+            if (!isfinite(score) || score > static_cast<double>(FLT_MAX) ||
+                score < -static_cast<double>(FLT_MAX)) {
+                ml_cuda_set_numeric_status(status, ML_CUDA_INVALID_STATE);
+                return;
+            }
+            score_row[key] = static_cast<float>(score);
+        }
+        for (key = query + 1u; key < sequence_length; ++key)
+            score_row[key] = 0.0f;
+    }
+}
+
+static __global__ void ml_cuda_attention_gradients_kernel(
+    const float* q,
+    const float* k,
+    const float* probabilities,
+    const float* d_scores,
+    const float* d_out,
+    float* packed_out,
+    size_t value_count,
+    size_t sequence_length,
+    size_t head_dim,
+    int* status) {
+    size_t index = static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+    const size_t total_count = value_count * 3u;
+    const size_t stride = static_cast<size_t>(blockDim.x) * gridDim.x;
+    for (; index < total_count; index += stride) {
+        const size_t component = index / value_count;
+        const size_t local = index - component * value_count;
+        const size_t row = local / head_dim;
+        const size_t channel = local - row * head_dim;
+        const size_t group = row / sequence_length;
+        const size_t position = row - group * sequence_length;
+        const size_t group_base = group * sequence_length;
+        double result = 0.0;
+        size_t other;
+        if (component == 0u) {
+            for (other = 0u; other <= position; ++other) {
+                result += static_cast<double>(
+                              d_scores[row * sequence_length + other]) *
+                          static_cast<double>(
+                              k[(group_base + other) * head_dim + channel]);
+            }
+        } else if (component == 1u) {
+            for (other = position; other < sequence_length; ++other) {
+                const size_t query_row = group_base + other;
+                result += static_cast<double>(
+                              d_scores[query_row * sequence_length + position]) *
+                          static_cast<double>(
+                              q[query_row * head_dim + channel]);
+            }
+        } else {
+            for (other = position; other < sequence_length; ++other) {
+                const size_t query_row = group_base + other;
+                result += static_cast<double>(
+                              probabilities[query_row * sequence_length + position]) *
+                          static_cast<double>(
+                              d_out[query_row * head_dim + channel]);
+            }
+        }
+        if (!isfinite(result) || result > static_cast<double>(FLT_MAX) ||
+            result < -static_cast<double>(FLT_MAX)) {
+            ml_cuda_set_numeric_status(status, ML_CUDA_INVALID_STATE);
+        } else {
+            packed_out[index] = static_cast<float>(result);
+        }
+    }
+}
+
 static ml_backend_status ml_cuda_runtime_status(cudaError_t status) {
     switch (status) {
         case cudaSuccess: return ML_BACKEND_STATUS_OK;
@@ -396,10 +609,11 @@ static ml_backend_status ml_cuda_numeric_status(int numeric_status) {
 }
 
 static ml_backend_status ml_cuda_finish_single_output(
-    ml_backend* backend,
     ml_device_buffer* output,
     void* staged_output,
     int* device_numeric_status,
+    void* temporary_a,
+    void* temporary_b,
     ml_backend_status status) {
     int numeric_status = ML_CUDA_NUMERIC_OK;
     ml_backend_status cleanup_status = ML_BACKEND_STATUS_OK;
@@ -418,6 +632,16 @@ static ml_backend_status ml_cuda_finish_single_output(
         if (status == ML_BACKEND_STATUS_OK)
             status = cleanup_status;
     }
+    if (temporary_b != nullptr) {
+        cleanup_status = ml_cuda_runtime_status(cudaFree(temporary_b));
+        if (status == ML_BACKEND_STATUS_OK)
+            status = cleanup_status;
+    }
+    if (temporary_a != nullptr) {
+        cleanup_status = ml_cuda_runtime_status(cudaFree(temporary_a));
+        if (status == ML_BACKEND_STATUS_OK)
+            status = cleanup_status;
+    }
     if (status == ML_BACKEND_STATUS_OK) {
         status = ml_cuda_runtime_status(cudaFree(output->_handle));
         if (status == ML_BACKEND_STATUS_OK) {
@@ -430,7 +654,6 @@ static ml_backend_status ml_cuda_finish_single_output(
         if (status == ML_BACKEND_STATUS_OK)
             status = cleanup_status;
     }
-    (void)backend;
     return status;
 }
 
@@ -704,7 +927,7 @@ static ml_backend_status ml_cuda_embedding_lookup_f32(
         status = ml_cuda_launch_status();
     }
     return ml_cuda_finish_single_output(
-        backend, out, staged, numeric_status, status);
+        out, staged, numeric_status, nullptr, nullptr, status);
 }
 
 static ml_backend_status ml_cuda_embedding_backward_f32(
@@ -764,7 +987,7 @@ static ml_backend_status ml_cuda_embedding_backward_f32(
         status = ml_cuda_launch_status();
     }
     return ml_cuda_finish_single_output(
-        backend, d_table, staged, numeric_status, status);
+        d_table, staged, numeric_status, nullptr, nullptr, status);
 }
 
 static ml_backend_status ml_cuda_layernorm_f32(
@@ -820,7 +1043,7 @@ static ml_backend_status ml_cuda_layernorm_f32(
         status = ml_cuda_launch_status();
     }
     return ml_cuda_finish_single_output(
-        backend, out, staged, numeric_status, status);
+        out, staged, numeric_status, nullptr, nullptr, status);
 }
 
 static ml_backend_status ml_cuda_layernorm_backward_f32(
@@ -899,7 +1122,189 @@ static ml_backend_status ml_cuda_layernorm_backward_f32(
         status = ml_cuda_launch_status();
     }
     return ml_cuda_finish_single_output(
-        backend, packed_out, staged, numeric_status, status);
+        packed_out, staged, numeric_status, nullptr, nullptr, status);
+}
+
+static ml_backend_status ml_cuda_causal_attention_f32(
+    ml_backend* backend,
+    const void* q,
+    const void* k,
+    const void* v,
+    ml_device_buffer* out,
+    size_t batch_size,
+    size_t sequence_length,
+    size_t d_model,
+    size_t n_heads) {
+    const size_t head_dim = d_model / n_heads;
+    const size_t group_count = batch_size * n_heads;
+    const size_t row_count = group_count * sequence_length;
+    const size_t value_count = row_count * head_dim;
+    const size_t probability_bytes =
+        row_count * sequence_length * sizeof(float);
+    void* staged = nullptr;
+    void* probabilities = nullptr;
+    int* numeric_status = nullptr;
+    ml_backend_status status = ml_cuda_select(backend);
+    if (status != ML_BACKEND_STATUS_OK) return status;
+    status = ml_cuda_stage_output(backend, out, &staged);
+    if (status == ML_BACKEND_STATUS_OK)
+        status = ml_cuda_temporary_allocate(
+            backend,
+            sizeof(*numeric_status),
+            reinterpret_cast<void**>(&numeric_status));
+    if (status == ML_BACKEND_STATUS_OK)
+        status = ml_cuda_temporary_allocate(
+            backend, probability_bytes, &probabilities);
+    if (status == ML_BACKEND_STATUS_OK)
+        status = ml_cuda_runtime_status(
+            cudaMemset(numeric_status, 0, sizeof(*numeric_status)));
+    if (status == ML_BACKEND_STATUS_OK && ml_cuda_should_fail_model_operation(
+            backend, ML_BACKEND_MOCK_FAIL_ATTENTION_FORWARD))
+        status = ML_BACKEND_STATUS_DEVICE_ERROR;
+    if (status == ML_BACKEND_STATUS_OK) {
+        ml_cuda_validate_finite_kernel<<<ml_cuda_block_count(value_count), 256>>>(
+            static_cast<const float*>(q), value_count, numeric_status);
+        status = ml_cuda_launch_status();
+    }
+    if (status == ML_BACKEND_STATUS_OK) {
+        ml_cuda_validate_finite_kernel<<<ml_cuda_block_count(value_count), 256>>>(
+            static_cast<const float*>(k), value_count, numeric_status);
+        status = ml_cuda_launch_status();
+    }
+    if (status == ML_BACKEND_STATUS_OK) {
+        ml_cuda_validate_finite_kernel<<<ml_cuda_block_count(value_count), 256>>>(
+            static_cast<const float*>(v), value_count, numeric_status);
+        status = ml_cuda_launch_status();
+    }
+    if (status == ML_BACKEND_STATUS_OK) {
+        ml_cuda_attention_probabilities_kernel<<<ml_cuda_block_count(row_count), 256>>>(
+            static_cast<const float*>(q),
+            static_cast<const float*>(k),
+            static_cast<float*>(probabilities),
+            group_count,
+            sequence_length,
+            head_dim,
+            numeric_status);
+        status = ml_cuda_launch_status();
+    }
+    if (status == ML_BACKEND_STATUS_OK) {
+        ml_cuda_attention_output_kernel<<<ml_cuda_block_count(value_count), 256>>>(
+            static_cast<const float*>(probabilities),
+            static_cast<const float*>(v),
+            static_cast<float*>(staged),
+            value_count,
+            sequence_length,
+            head_dim,
+            numeric_status);
+        status = ml_cuda_launch_status();
+    }
+    return ml_cuda_finish_single_output(
+        out, staged, numeric_status, probabilities, nullptr, status);
+}
+
+static ml_backend_status ml_cuda_causal_attention_backward_f32(
+    ml_backend* backend,
+    const void* q,
+    const void* k,
+    const void* v,
+    const void* d_out,
+    ml_device_buffer* packed_out,
+    size_t batch_size,
+    size_t sequence_length,
+    size_t d_model,
+    size_t n_heads) {
+    const size_t head_dim = d_model / n_heads;
+    const size_t group_count = batch_size * n_heads;
+    const size_t row_count = group_count * sequence_length;
+    const size_t value_count = row_count * head_dim;
+    const size_t score_bytes = row_count * sequence_length * sizeof(float);
+    void* staged = nullptr;
+    void* probabilities = nullptr;
+    void* d_scores = nullptr;
+    int* numeric_status = nullptr;
+    ml_backend_status status = ml_cuda_select(backend);
+    if (status != ML_BACKEND_STATUS_OK) return status;
+    status = ml_cuda_stage_output(backend, packed_out, &staged);
+    if (status == ML_BACKEND_STATUS_OK)
+        status = ml_cuda_temporary_allocate(
+            backend,
+            sizeof(*numeric_status),
+            reinterpret_cast<void**>(&numeric_status));
+    if (status == ML_BACKEND_STATUS_OK)
+        status = ml_cuda_temporary_allocate(
+            backend, score_bytes, &probabilities);
+    if (status == ML_BACKEND_STATUS_OK)
+        status = ml_cuda_temporary_allocate(backend, score_bytes, &d_scores);
+    if (status == ML_BACKEND_STATUS_OK)
+        status = ml_cuda_runtime_status(
+            cudaMemset(numeric_status, 0, sizeof(*numeric_status)));
+    if (status == ML_BACKEND_STATUS_OK && ml_cuda_should_fail_model_operation(
+            backend, ML_BACKEND_MOCK_FAIL_ATTENTION_BACKWARD))
+        status = ML_BACKEND_STATUS_DEVICE_ERROR;
+    if (status == ML_BACKEND_STATUS_OK) {
+        ml_cuda_validate_finite_kernel<<<ml_cuda_block_count(value_count), 256>>>(
+            static_cast<const float*>(q), value_count, numeric_status);
+        status = ml_cuda_launch_status();
+    }
+    if (status == ML_BACKEND_STATUS_OK) {
+        ml_cuda_validate_finite_kernel<<<ml_cuda_block_count(value_count), 256>>>(
+            static_cast<const float*>(k), value_count, numeric_status);
+        status = ml_cuda_launch_status();
+    }
+    if (status == ML_BACKEND_STATUS_OK) {
+        ml_cuda_validate_finite_kernel<<<ml_cuda_block_count(value_count), 256>>>(
+            static_cast<const float*>(v), value_count, numeric_status);
+        status = ml_cuda_launch_status();
+    }
+    if (status == ML_BACKEND_STATUS_OK) {
+        ml_cuda_validate_finite_kernel<<<ml_cuda_block_count(value_count), 256>>>(
+            static_cast<const float*>(d_out), value_count, numeric_status);
+        status = ml_cuda_launch_status();
+    }
+    if (status == ML_BACKEND_STATUS_OK) {
+        ml_cuda_attention_probabilities_kernel<<<ml_cuda_block_count(row_count), 256>>>(
+            static_cast<const float*>(q),
+            static_cast<const float*>(k),
+            static_cast<float*>(probabilities),
+            group_count,
+            sequence_length,
+            head_dim,
+            numeric_status);
+        status = ml_cuda_launch_status();
+    }
+    if (status == ML_BACKEND_STATUS_OK) {
+        ml_cuda_attention_scores_backward_kernel<<<ml_cuda_block_count(row_count), 256>>>(
+            static_cast<const float*>(probabilities),
+            static_cast<const float*>(v),
+            static_cast<const float*>(d_out),
+            static_cast<float*>(d_scores),
+            group_count,
+            sequence_length,
+            head_dim,
+            numeric_status);
+        status = ml_cuda_launch_status();
+    }
+    if (status == ML_BACKEND_STATUS_OK) {
+        ml_cuda_attention_gradients_kernel<<<ml_cuda_block_count(value_count * 3u), 256>>>(
+            static_cast<const float*>(q),
+            static_cast<const float*>(k),
+            static_cast<const float*>(probabilities),
+            static_cast<const float*>(d_scores),
+            static_cast<const float*>(d_out),
+            static_cast<float*>(staged),
+            value_count,
+            sequence_length,
+            head_dim,
+            numeric_status);
+        status = ml_cuda_launch_status();
+    }
+    return ml_cuda_finish_single_output(
+        packed_out,
+        staged,
+        numeric_status,
+        probabilities,
+        d_scores,
+        status);
 }
 
 static void ml_cuda_destroy(ml_backend* backend) {
@@ -918,6 +1323,8 @@ static const ml_backend_operations g_cuda_operations = {
     ml_cuda_embedding_backward_f32,
     ml_cuda_layernorm_f32,
     ml_cuda_layernorm_backward_f32,
+    ml_cuda_causal_attention_f32,
+    ml_cuda_causal_attention_backward_f32,
     ml_cuda_destroy
 };
 
@@ -1031,7 +1438,7 @@ extern "C" ml_backend_status ml_backend_cuda_test_fail_next_model_operation(
         backend->_kind != static_cast<int>(ML_BACKEND_KIND_CUDA))
         return ML_BACKEND_STATUS_INVALID_STATE;
     if (operation < ML_BACKEND_MOCK_FAIL_EMBEDDING_LOOKUP ||
-        operation > ML_BACKEND_MOCK_FAIL_LAYERNORM_BACKWARD)
+        operation > ML_BACKEND_MOCK_FAIL_ATTENTION_BACKWARD)
         return ML_BACKEND_STATUS_INVALID_ARGUMENT;
     context = static_cast<ml_cuda_context*>(backend->_context);
     if (context == nullptr) return ML_BACKEND_STATUS_INVALID_STATE;

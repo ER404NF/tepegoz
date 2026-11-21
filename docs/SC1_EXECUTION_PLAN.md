@@ -19,7 +19,7 @@ execution, binary redistribution, or SC2 work.
 | 1C | Deterministic fault backend | Allocation, H2D, D2H and synchronization failures with output/state preservation | IMPLEMENTED; local Debug/Release verified |
 | 2 | Optional CUDA runtime adapter | Physical device discovery, allocation/copy/sync, exact status translation, no CPU fallback | IMPLEMENTED; physical Debug/Release verified |
 | 3 | FP32 cuBLASLt GEMM | CPU known-answer and tolerance comparison, invalid-shape and fault coverage, benchmark identity | IMPLEMENTED; bounded correctness evidence complete |
-| 4 | FP32 model operations | Embedding, normalization, attention, MLP, forward/backward and Adam conformance | IN PROGRESS; embedding and LayerNorm forward/backward slice verified |
+| 4 | FP32 model operations | Embedding, normalization, attention, MLP, forward/backward and Adam conformance | IN PROGRESS; embedding, LayerNorm, and causal attention forward/backward verified |
 | 5 | Mixed precision | BF16 capability gate, FP32 accumulation/master/Adam state; explicit FP16 loss scaling fallback | NOT STARTED |
 | 6 | End-to-end single-device evidence | Train/resume/infer, checkpoint compatibility, determinism envelope, leaks, non-finite rejection, measurements and 24-hour soak | NOT STARTED |
 
@@ -46,11 +46,16 @@ separate owner approval.
 - CPU and mock advertise FP32 only. Precision capability is queried rather
   than inferred from backend kind.
 - CUDA-specific types and headers must remain outside public C headers.
-- FP32 embedding and LayerNorm operations use backend-owned buffers and the
-  CPU tensor primitives as the numerical oracle. Their validation, numerical,
-  allocation, and injected-device failures preserve outputs. LayerNorm
-  backward commits one packed `dx`/`dgamma`/`dbeta` buffer so a successful
-  device operation has one non-failing handle-swap commit point.
+- FP32 embedding, LayerNorm, and causal attention operations use backend-owned
+  buffers and CPU reference computations as the numerical oracle. Their
+  validation, numerical, allocation, and injected-device failures preserve
+  outputs. LayerNorm backward commits one packed `dx`/`dgamma`/`dbeta` buffer;
+  causal-attention backward similarly commits packed `dQ`/`dK`/`dV`, giving
+  each multi-output operation one non-failing handle-swap commit point.
+- Causal attention uses head-major `[batch, head, sequence, d_head]` storage,
+  requires exact `d_model / n_heads` divisibility, isolates every batch/head,
+  and applies the causal mask before stable row-wise softmax. Masked future
+  positions contribute neither probability nor backward gradient.
 
 The detailed function-by-function rules are in `SC1_BACKEND_ABI.md`.
 
@@ -72,12 +77,12 @@ substitute for those results.
 
 ## Immediate next action
 
-The first Phase 4 slice now covers byte embedding gather/scatter-add and
-LayerNorm forward/backward on CPU, mock, and the physical RTX 4060. Next,
-enable the installed NVIDIA WDDM debugger interface and obtain a genuinely
-instrumented Compute Sanitizer memcheck result, then continue Phase 4 in
-dependency order with causal attention, residual/MLP operations, optimizer
-coverage, and model integration. Do not begin mixed precision or SC2. SC1
-remains in progress until all remaining model operations, end-to-end GPU
-workflows, benchmarks, and soak evidence satisfy the roadmap and receive
-separate owner approval.
+Phase 4 now covers byte embedding gather/scatter-add, LayerNorm, and causal
+attention forward/backward on CPU, mock, and the physical RTX 4060. Continue
+in dependency order with residual/MLP and activation operations, optimizer
+coverage, and complete FP32 model integration. In parallel, the user must run
+the installed NVIDIA WDDM debugger-interface script as Administrator before a
+genuinely instrumented Compute Sanitizer memcheck can be obtained. Do not begin
+mixed precision or SC2. SC1 remains in progress until all remaining model
+operations, end-to-end GPU workflows, benchmarks, and soak evidence satisfy
+the roadmap and receive separate owner approval.

@@ -290,6 +290,7 @@ static int test_cpu_and_mock_gemm_contracts(void) {
     ml_device_buffer a;
     ml_device_buffer b;
     ml_device_buffer c;
+    ml_device_buffer partial_alias;
     ml_backend_kind kinds[2] = {ML_BACKEND_KIND_CPU, ML_BACKEND_KIND_MOCK};
     size_t kind_index;
 
@@ -350,6 +351,18 @@ static int test_cpu_and_mock_gemm_contracts(void) {
                                   2u,
                                   3u) == ML_BACKEND_STATUS_OVERFLOW);
         CHECK(ml_backend_gemm_f32(&backend, &a, &b, &a, 2u, 2u, 3u) ==
+              ML_BACKEND_STATUS_INVALID_ARGUMENT);
+        partial_alias = a;
+        partial_alias._handle =
+            (unsigned char*)a._handle + sizeof(float);
+        partial_alias.size_bytes = sizeof(a_values) - sizeof(float);
+        CHECK(ml_backend_gemm_f32(&backend,
+                                  &a,
+                                  &b,
+                                  &partial_alias,
+                                  2u,
+                                  2u,
+                                  3u) ==
               ML_BACKEND_STATUS_INVALID_ARGUMENT);
         CHECK(ml_backend_copy_to_host(&backend,
                                       output,

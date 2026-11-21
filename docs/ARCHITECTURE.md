@@ -2442,6 +2442,28 @@ and validate before one private handle swap. This correctness-first kernel is
 not the final performance layout; persistent workspaces and optimized
 reductions require profiling after full FP32 model conformance.
 
+Revision 4 adds backend-neutral FP32 causal attention without changing the
+public ownership model. Q/K/V use the transformer's existing head-major layout
+`[batch, head, sequence, d_head]`; attention is isolated per batch/head and the
+causal softmax considers only keys through the current query. The CPU/mock path
+is an independent deterministic C11 reference implementation. The CUDA path
+uses device kernels for probabilities, output, score gradients, and packed
+Q/K/V gradients, with no host computation or silent fallback.
+
+Backward recomputes probabilities instead of retaining forward state, matching
+the reference transformer's correctness-first policy at the cost of extra
+work. It returns one allocation containing `dQ`, `dK`, and `dV`; this gives the
+three logical outputs the same atomic commit and tail-preservation guarantees
+as packed LayerNorm backward. CUDA probabilities and score gradients are
+temporary device allocations. All launches complete and numeric status is
+copied back before scratch is released and the staged allocation is committed.
+
+The review also tightened GEMM, embedding, LayerNorm, and attention output
+validation from exact-handle alias checks to byte-range overlap rejection.
+This closes partial-alias cases where a forged view began inside an input while
+advertising enough capacity to pass size validation. These checks are at the
+public boundary so CPU, mock, and CUDA dispatch share the same rule.
+
 ## Milestone gates
 
 `ml_milestone_gate.c` prints a PASS/FAIL report per milestone. Each gate

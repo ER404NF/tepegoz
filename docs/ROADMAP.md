@@ -2226,19 +2226,22 @@ evidence remains open. This evidence does not complete or approve SC1. See
 `SC1_EXECUTION_PLAN.md`, `SC1_ENVIRONMENT_REPORT.md`, and
 `SC1_BACKEND_ABI.md`.
 
-Phase 4 is now **IN PROGRESS**. Its first bounded slice adds backend-neutral
-byte embedding gather/scatter-add and row-wise FP32 LayerNorm forward/backward.
-CPU/mock known answers and adverse ownership/shape/alias/numeric/fault cases
-pass, and physical CUDA results match the CPU tensor oracle within absolute
-`2e-5` plus relative `2e-5`. LayerNorm backward packs `dx`, `dgamma`, and
-`dbeta` into one transactionally replaced buffer. Fresh MSVC and GCC CPU-only
-Debug/Release suites pass 24/24; physical CUDA Debug/Release suites pass 26/26.
-CUDA-enabled CTest now discovers and scopes its runtime DLL path so clean-shell
-execution needs no manual Toolkit `PATH` edit. Compute Sanitizer still exits 99
-before instrumentation because the required WDDM debugger-interface registry
-key is absent; zero reported allocations are not clean memcheck evidence. This
-slice does not complete Phase 4 or SC1: attention, residual/MLP, optimizer and
-model integration remain, followed by mixed precision and end-to-end evidence.
+Phase 4 is now **IN PROGRESS**. Its verified bounded slices provide
+backend-neutral byte embedding gather/scatter-add, row-wise FP32 LayerNorm, and
+head-major multi-head causal attention forward/backward. CPU/mock known answers
+and adverse ownership/shape/complete-and-partial-alias/numeric/fault cases pass,
+and physical CUDA results match the CPU oracle within absolute `2e-5` plus
+relative `2e-5`. Multi-output backward operations use packed transactional
+buffers; attention tests prove per-head causal isolation and exact masked
+gradient behavior. Fresh MSVC and local GCC CPU-only Debug/Release suites pass
+24/24; physical CUDA Debug/Release suites pass 26/26. CUDA-enabled CTest scopes
+its runtime DLL path so clean-shell execution needs no manual Toolkit `PATH`
+edit. Compute Sanitizer still cannot instrument because the required WDDM
+debugger-interface registry key is absent; zero reported allocations are not
+clean memcheck evidence. These slices do not complete Phase 4 or SC1:
+residual/MLP and activation operations, optimizer conformance, and complete
+FP32 model integration remain, followed by mixed precision and end-to-end
+evidence.
 
 - Device abstraction does not leak into model correctness APIs.
 - CPU reference path remains the numerical oracle.

@@ -2,7 +2,7 @@
 
 ## Audit boundary
 
-Audited and brought up locally on 2026-11-19 through 2026-11-20 in
+Audited and brought up locally on 2026-11-19 through 2026-11-21 in
 Europe/Rome under the owner's zero-cost toolchain authorization. The work used
 official Microsoft and NVIDIA installers, did not replace the GPU driver, and
 did not reboot the host. Evidence is limited to the versions, device, shapes,
@@ -80,6 +80,16 @@ forced temporary-allocation failure and an injected kernel failure, and then
 reused the same backend successfully. LayerNorm backward uses one packed
 transactional `dx`/`dgamma`/`dbeta` result allocation.
 
+The next Phase 4 slice physically ran head-major multi-head causal attention
+forward and backward, with stable causal softmax, on the same GPU. Results
+matched the independent CPU backend oracle within absolute `2e-5` plus
+relative `2e-5`. The tests cover multiple tokens and heads, exact masked future
+isolation, packed `dQ`/`dK`/`dV`, single-token behavior, non-finite input and
+intermediate rejection, oversized output tails, late scratch-allocation
+failure, injected forward/backward execution failure, preservation, cleanup,
+and immediate backend reuse. The CUDA path performs the attention computation
+on device and never falls back to CPU.
+
 CMake now discovers the CUDA Runtime and cuBLASLt DLL directories below the
 selected Toolkit and injects them only into CUDA-enabled CTest children. From
 a PowerShell process with every CUDA Toolkit entry removed from its parent
@@ -91,8 +101,8 @@ Fresh MSVC warnings-as-errors results:
 
 | Configuration | Result |
 | --- | --- |
-| CPU-only Debug (MSVC and GCC) | 24/24 CTests passed |
-| CPU-only Release (MSVC and GCC) | 24/24 CTests passed |
+| CPU-only Debug (MSVC and local MinGW GCC 13.1) | 24/24 CTests passed |
+| CPU-only Release (MSVC and local MinGW GCC 13.1) | 24/24 CTests passed |
 | CUDA Debug | 26/26 CTests passed |
 | CUDA Release | 26/26 CTests passed |
 
@@ -107,6 +117,11 @@ DWORD 1. The key remains absent. The installed official action is
 `C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v13.4\compute-sanitizer\EnableDebuggerInterface.bat`
 and must be run by the user as Administrator before retesting. No registry,
 driver, firmware, policy, or reboot-requiring change was made in this work.
+The exact PowerShell action is:
+
+```powershell
+& 'C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v13.4\compute-sanitizer\EnableDebuggerInterface.bat'
+```
 
 Compute Sanitizer references:
 
@@ -128,9 +143,10 @@ tests were usable before that reboot.
 
 ## Scope status
 
-This closes the physical discovery/copy/FP32 GEMM checkpoint and the first
-embedding/normalization slice of Phase 4 only. SC1 remains **IN PROGRESS**,
-with Approval and Release unset. Attention, residual/MLP and optimizer kernels,
-model integration, mixed precision, performance claims, end-to-end GPU
-train/resume/infer, clean instrumented memcheck, long-run leak/soak evidence,
-and SC2-SC4 are not complete.
+This closes the physical discovery/copy/FP32 GEMM checkpoint and the bounded
+embedding, normalization, and causal-attention portions of Phase 4 only. SC1
+remains **IN PROGRESS**, with Approval and Release unset. Residual/MLP,
+activation and optimizer kernels, complete FP32 model integration, mixed
+precision, performance claims, end-to-end GPU train/resume/infer, clean
+instrumented memcheck, long-run leak/soak evidence, and SC2-SC4 are not
+complete.

@@ -2,6 +2,7 @@
 #include "ml_backend_internal.h"
 #include "top_tensor.h"
 
+#include <float.h>
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -315,8 +316,261 @@ static int test_cuda_model_operations(void) {
     return 1;
 }
 
+static int test_cuda_attention_operations(void) {
+    float q_values[12] = {
+        1.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f,
+        0.5f, 1.0f, 1.0f, -0.5f, 0.25f, 0.75f
+    };
+    float k_values[12] = {
+        1.0f, 0.0f, 0.0f, 1.0f, 1.0f, -1.0f,
+        1.0f, 0.5f, -0.5f, 1.0f, 0.75f, -0.25f
+    };
+    float v_values[12] = {
+        2.0f, 1.0f, 4.0f, 3.0f, 6.0f, 5.0f,
+        -1.0f, 2.0f, 3.0f, -2.0f, 0.5f, 4.0f
+    };
+    float d_out_values[12] = {
+        0.5f, -1.0f, 1.0f, 0.25f, -0.5f, 2.0f,
+        1.5f, -0.25f, 0.75f, 1.25f, -1.0f, 0.5f
+    };
+    const float sentinel_output[14] = {
+        -101.0f, -102.0f, -103.0f, -104.0f, -105.0f, -106.0f,
+        -107.0f, -108.0f, -109.0f, -110.0f, -111.0f, -112.0f,
+        -113.0f, -114.0f
+    };
+    float sentinel_packed[38];
+    float cpu_forward[14];
+    float gpu_forward[14];
+    float mutated_forward[14];
+    float cpu_backward[38];
+    float gpu_backward[38];
+    size_t index;
+    ml_backend cpu;
+    ml_backend gpu;
+    ml_device_buffer cpu_q;
+    ml_device_buffer cpu_k;
+    ml_device_buffer cpu_v;
+    ml_device_buffer cpu_d_out;
+    ml_device_buffer cpu_out;
+    ml_device_buffer cpu_packed;
+    ml_device_buffer gpu_q;
+    ml_device_buffer gpu_k;
+    ml_device_buffer gpu_v;
+    ml_device_buffer gpu_d_out;
+    ml_device_buffer gpu_out;
+    ml_device_buffer gpu_packed;
+
+    for (index = 0u; index < 38u; ++index)
+        sentinel_packed[index] = -201.0f - (float)index;
+    ml_backend_empty(&cpu);
+    ml_backend_empty(&gpu);
+    CHECK(ml_backend_init(&cpu, ML_BACKEND_KIND_CPU, 0) ==
+          ML_BACKEND_STATUS_OK);
+    CHECK(ml_backend_init(&gpu, ML_BACKEND_KIND_CUDA, 0) ==
+          ML_BACKEND_STATUS_OK);
+    CHECK(allocate_values(&cpu, q_values, sizeof(q_values), &cpu_q));
+    CHECK(allocate_values(&cpu, k_values, sizeof(k_values), &cpu_k));
+    CHECK(allocate_values(&cpu, v_values, sizeof(v_values), &cpu_v));
+    CHECK(allocate_values(&cpu, d_out_values, sizeof(d_out_values), &cpu_d_out));
+    CHECK(allocate_values(&cpu, sentinel_output, sizeof(sentinel_output), &cpu_out));
+    CHECK(allocate_values(&cpu, sentinel_packed, sizeof(sentinel_packed),
+                          &cpu_packed));
+    CHECK(allocate_values(&gpu, q_values, sizeof(q_values), &gpu_q));
+    CHECK(allocate_values(&gpu, k_values, sizeof(k_values), &gpu_k));
+    CHECK(allocate_values(&gpu, v_values, sizeof(v_values), &gpu_v));
+    CHECK(allocate_values(&gpu, d_out_values, sizeof(d_out_values), &gpu_d_out));
+    CHECK(allocate_values(&gpu, sentinel_output, sizeof(sentinel_output), &gpu_out));
+    CHECK(allocate_values(&gpu, sentinel_packed, sizeof(sentinel_packed),
+                          &gpu_packed));
+
+    CHECK(ml_backend_causal_attention_f32(&cpu,
+                                           &cpu_q,
+                                           &cpu_k,
+                                           &cpu_v,
+                                           &cpu_out,
+                                           1u,
+                                           3u,
+                                           4u,
+                                           2u) == ML_BACKEND_STATUS_OK);
+    CHECK(ml_backend_causal_attention_f32(&gpu,
+                                           &gpu_q,
+                                           &gpu_k,
+                                           &gpu_v,
+                                           &gpu_out,
+                                           1u,
+                                           3u,
+                                           4u,
+                                           2u) == ML_BACKEND_STATUS_OK);
+    CHECK(copy_to_host(&cpu, cpu_forward, sizeof(cpu_forward), &cpu_out));
+    CHECK(copy_to_host(&gpu, gpu_forward, sizeof(gpu_forward), &gpu_out));
+    CHECK(compare_values(gpu_forward, cpu_forward, 12u));
+    CHECK(gpu_forward[12] == sentinel_output[12] &&
+          gpu_forward[13] == sentinel_output[13]);
+
+    k_values[4] = 100.0f;
+    k_values[5] = -100.0f;
+    v_values[4] = 1000.0f;
+    v_values[5] = -1000.0f;
+    CHECK(ml_backend_copy_to_device(&gpu, &gpu_k, 0u, k_values,
+                                    sizeof(k_values)) == ML_BACKEND_STATUS_OK);
+    CHECK(ml_backend_copy_to_device(&gpu, &gpu_v, 0u, v_values,
+                                    sizeof(v_values)) == ML_BACKEND_STATUS_OK);
+    CHECK(ml_backend_causal_attention_f32(&gpu,
+                                           &gpu_q,
+                                           &gpu_k,
+                                           &gpu_v,
+                                           &gpu_out,
+                                           1u,
+                                           3u,
+                                           4u,
+                                           2u) == ML_BACKEND_STATUS_OK);
+    CHECK(copy_to_host(&gpu, mutated_forward, sizeof(mutated_forward), &gpu_out));
+    CHECK(memcmp(mutated_forward, gpu_forward, 4u * sizeof(float)) == 0);
+    CHECK(memcmp(mutated_forward + 6u, gpu_forward + 6u,
+                 6u * sizeof(float)) == 0);
+    CHECK(mutated_forward[4] != gpu_forward[4] ||
+          mutated_forward[5] != gpu_forward[5]);
+    k_values[4] = 1.0f;
+    k_values[5] = -1.0f;
+    v_values[4] = 6.0f;
+    v_values[5] = 5.0f;
+    CHECK(ml_backend_copy_to_device(&gpu, &gpu_k, 0u, k_values,
+                                    sizeof(k_values)) == ML_BACKEND_STATUS_OK);
+    CHECK(ml_backend_copy_to_device(&gpu, &gpu_v, 0u, v_values,
+                                    sizeof(v_values)) == ML_BACKEND_STATUS_OK);
+
+    CHECK(ml_backend_causal_attention_backward_f32(
+              &cpu, &cpu_q, &cpu_k, &cpu_v, &cpu_d_out, &cpu_packed,
+              1u, 3u, 4u, 2u) == ML_BACKEND_STATUS_OK);
+    CHECK(ml_backend_causal_attention_backward_f32(
+              &gpu, &gpu_q, &gpu_k, &gpu_v, &gpu_d_out, &gpu_packed,
+              1u, 3u, 4u, 2u) == ML_BACKEND_STATUS_OK);
+    CHECK(copy_to_host(&cpu, cpu_backward, sizeof(cpu_backward), &cpu_packed));
+    CHECK(copy_to_host(&gpu, gpu_backward, sizeof(gpu_backward), &gpu_packed));
+    CHECK(compare_values(gpu_backward, cpu_backward, 36u));
+    CHECK(gpu_backward[36] == sentinel_packed[36] &&
+          gpu_backward[37] == sentinel_packed[37]);
+
+    CHECK(ml_backend_copy_to_device(&gpu, &gpu_out, 0u, sentinel_output,
+                                    sizeof(sentinel_output)) ==
+          ML_BACKEND_STATUS_OK);
+    q_values[0] = FLT_MAX;
+    k_values[0] = FLT_MAX;
+    CHECK(ml_backend_copy_to_device(&gpu, &gpu_q, 0u, q_values,
+                                    sizeof(q_values)) == ML_BACKEND_STATUS_OK);
+    CHECK(ml_backend_copy_to_device(&gpu, &gpu_k, 0u, k_values,
+                                    sizeof(k_values)) == ML_BACKEND_STATUS_OK);
+    CHECK(ml_backend_causal_attention_f32(&gpu,
+                                           &gpu_q,
+                                           &gpu_k,
+                                           &gpu_v,
+                                           &gpu_out,
+                                           1u,
+                                           3u,
+                                           4u,
+                                           2u) == ML_BACKEND_STATUS_INVALID_STATE);
+    CHECK(copy_to_host(&gpu, gpu_forward, sizeof(gpu_forward), &gpu_out));
+    CHECK(memcmp(gpu_forward, sentinel_output, sizeof(sentinel_output)) == 0);
+    q_values[0] = 1.0f;
+    k_values[0] = 1.0f;
+    CHECK(ml_backend_copy_to_device(&gpu, &gpu_q, 0u, q_values,
+                                    sizeof(q_values)) == ML_BACKEND_STATUS_OK);
+    CHECK(ml_backend_copy_to_device(&gpu, &gpu_k, 0u, k_values,
+                                    sizeof(k_values)) == ML_BACKEND_STATUS_OK);
+
+    CHECK(ml_backend_cuda_test_fail_next_temporary_allocation(&gpu, 3u) ==
+          ML_BACKEND_STATUS_OK);
+    CHECK(ml_backend_causal_attention_f32(&gpu,
+                                           &gpu_q,
+                                           &gpu_k,
+                                           &gpu_v,
+                                           &gpu_out,
+                                           1u,
+                                           3u,
+                                           4u,
+                                           2u) == ML_BACKEND_STATUS_OUT_OF_MEMORY);
+    CHECK(copy_to_host(&gpu, gpu_forward, sizeof(gpu_forward), &gpu_out));
+    CHECK(memcmp(gpu_forward, sentinel_output, sizeof(sentinel_output)) == 0);
+    CHECK(ml_backend_cuda_test_fail_next_model_operation(
+              &gpu, ML_BACKEND_MOCK_FAIL_ATTENTION_FORWARD) ==
+          ML_BACKEND_STATUS_OK);
+    CHECK(ml_backend_causal_attention_f32(&gpu,
+                                           &gpu_q,
+                                           &gpu_k,
+                                           &gpu_v,
+                                           &gpu_out,
+                                           1u,
+                                           3u,
+                                           4u,
+                                           2u) == ML_BACKEND_STATUS_DEVICE_ERROR);
+    CHECK(copy_to_host(&gpu, gpu_forward, sizeof(gpu_forward), &gpu_out));
+    CHECK(memcmp(gpu_forward, sentinel_output, sizeof(sentinel_output)) == 0);
+    CHECK(ml_backend_causal_attention_f32(&gpu,
+                                           &gpu_q,
+                                           &gpu_k,
+                                           &gpu_v,
+                                           &gpu_out,
+                                           1u,
+                                           3u,
+                                           4u,
+                                           2u) == ML_BACKEND_STATUS_OK);
+    CHECK(copy_to_host(&gpu, gpu_forward, sizeof(gpu_forward), &gpu_out));
+    CHECK(compare_values(gpu_forward, cpu_forward, 12u));
+    CHECK(gpu_forward[12] == sentinel_output[12] &&
+          gpu_forward[13] == sentinel_output[13]);
+
+    d_out_values[0] = NAN;
+    CHECK(ml_backend_copy_to_device(&gpu, &gpu_d_out, 0u, d_out_values,
+                                    sizeof(d_out_values)) ==
+          ML_BACKEND_STATUS_OK);
+    CHECK(ml_backend_copy_to_device(&gpu, &gpu_packed, 0u, sentinel_packed,
+                                    sizeof(sentinel_packed)) ==
+          ML_BACKEND_STATUS_OK);
+    CHECK(ml_backend_causal_attention_backward_f32(
+              &gpu, &gpu_q, &gpu_k, &gpu_v, &gpu_d_out, &gpu_packed,
+              1u, 3u, 4u, 2u) == ML_BACKEND_STATUS_INVALID_STATE);
+    d_out_values[0] = 0.5f;
+    CHECK(ml_backend_copy_to_device(&gpu, &gpu_d_out, 0u, d_out_values,
+                                    sizeof(d_out_values)) ==
+          ML_BACKEND_STATUS_OK);
+    CHECK(ml_backend_cuda_test_fail_next_temporary_allocation(&gpu, 4u) ==
+          ML_BACKEND_STATUS_OK);
+    CHECK(ml_backend_causal_attention_backward_f32(
+              &gpu, &gpu_q, &gpu_k, &gpu_v, &gpu_d_out, &gpu_packed,
+              1u, 3u, 4u, 2u) == ML_BACKEND_STATUS_OUT_OF_MEMORY);
+    CHECK(ml_backend_cuda_test_fail_next_model_operation(
+              &gpu, ML_BACKEND_MOCK_FAIL_ATTENTION_BACKWARD) ==
+          ML_BACKEND_STATUS_OK);
+    CHECK(ml_backend_causal_attention_backward_f32(
+              &gpu, &gpu_q, &gpu_k, &gpu_v, &gpu_d_out, &gpu_packed,
+              1u, 3u, 4u, 2u) == ML_BACKEND_STATUS_DEVICE_ERROR);
+    CHECK(copy_to_host(&gpu, gpu_backward, sizeof(gpu_backward), &gpu_packed));
+    CHECK(memcmp(gpu_backward, sentinel_packed, sizeof(sentinel_packed)) == 0);
+    CHECK(ml_backend_causal_attention_backward_f32(
+              &gpu, &gpu_q, &gpu_k, &gpu_v, &gpu_d_out, &gpu_packed,
+              1u, 3u, 4u, 2u) == ML_BACKEND_STATUS_OK);
+
+    CHECK(ml_device_buffer_free(&gpu, &gpu_packed) == ML_BACKEND_STATUS_OK);
+    CHECK(ml_device_buffer_free(&gpu, &gpu_out) == ML_BACKEND_STATUS_OK);
+    CHECK(ml_device_buffer_free(&gpu, &gpu_d_out) == ML_BACKEND_STATUS_OK);
+    CHECK(ml_device_buffer_free(&gpu, &gpu_v) == ML_BACKEND_STATUS_OK);
+    CHECK(ml_device_buffer_free(&gpu, &gpu_k) == ML_BACKEND_STATUS_OK);
+    CHECK(ml_device_buffer_free(&gpu, &gpu_q) == ML_BACKEND_STATUS_OK);
+    CHECK(ml_device_buffer_free(&cpu, &cpu_packed) == ML_BACKEND_STATUS_OK);
+    CHECK(ml_device_buffer_free(&cpu, &cpu_out) == ML_BACKEND_STATUS_OK);
+    CHECK(ml_device_buffer_free(&cpu, &cpu_d_out) == ML_BACKEND_STATUS_OK);
+    CHECK(ml_device_buffer_free(&cpu, &cpu_v) == ML_BACKEND_STATUS_OK);
+    CHECK(ml_device_buffer_free(&cpu, &cpu_k) == ML_BACKEND_STATUS_OK);
+    CHECK(ml_device_buffer_free(&cpu, &cpu_q) == ML_BACKEND_STATUS_OK);
+    CHECK(ml_backend_free(&gpu) == ML_BACKEND_STATUS_OK);
+    CHECK(ml_backend_free(&cpu) == ML_BACKEND_STATUS_OK);
+    (void)puts("CUDA FP32 CAUSAL ATTENTION: PASS");
+    return 1;
+}
+
 int main(void) {
-    if (!test_cuda_model_operations()) return 1;
+    if (!test_cuda_model_operations() ||
+        !test_cuda_attention_operations()) return 1;
     (void)puts("SC1 PHYSICAL CUDA MODEL OPERATIONS RESULT: PASS");
     return 0;
 }

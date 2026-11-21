@@ -1,5 +1,6 @@
 #include "ml_backend.h"
 
+#include <float.h>
 #include <limits.h>
 #include <math.h>
 #include <stdint.h>
@@ -24,7 +25,7 @@ static int ml_backend_precision_is_valid(ml_backend_precision precision) {
 static int ml_backend_mock_operation_is_valid(
     ml_backend_mock_operation operation) {
     return operation >= ML_BACKEND_MOCK_FAIL_ALLOCATION &&
-           operation <= ML_BACKEND_MOCK_FAIL_LAYERNORM_BACKWARD;
+           operation <= ML_BACKEND_MOCK_FAIL_ATTENTION_BACKWARD;
 }
 
 const char* ml_backend_status_to_string(ml_backend_status status) {
@@ -334,6 +335,297 @@ static ml_backend_status ml_host_layernorm_backward_f32(
     return status;
 }
 
+static ml_backend_status ml_host_attention_probabilities(
+    const float* q,
+    const float* k,
+    float* probabilities,
+    size_t group_count,
+    size_t sequence_length,
+    size_t head_dim) {
+    const double scale = 1.0 / sqrt((double)head_dim);
+    size_t group;
+    size_t query;
+    size_t key;
+    size_t channel;
+    for (group = 0u; group < group_count; ++group) {
+        const size_t group_base = group * sequence_length;
+        for (query = 0u; query < sequence_length; ++query) {
+            const size_t query_row = group_base + query;
+            float* row = probabilities + query_row * sequence_length;
+            double maximum = -INFINITY;
+            double denominator = 0.0;
+            for (key = 0u; key <= query; ++key) {
+                const size_t key_row = group_base + key;
+                double dot = 0.0;
+                double score;
+                for (channel = 0u; channel < head_dim; ++channel) {
+                    dot += (double)q[query_row * head_dim + channel] *
+                           (double)k[key_row * head_dim + channel];
+                }
+                score = dot * scale;
+                if (!isfinite(score) || fabs(score) > (double)FLT_MAX)
+                    return ML_BACKEND_STATUS_INVALID_STATE;
+                row[key] = (float)score;
+                if (score > maximum) maximum = score;
+            }
+            for (key = 0u; key <= query; ++key) {
+                const double value = exp((double)row[key] - maximum);
+                if (!isfinite(value))
+                    return ML_BACKEND_STATUS_INVALID_STATE;
+                row[key] = (float)value;
+                denominator += value;
+            }
+            if (!(denominator > 0.0) || !isfinite(denominator))
+                return ML_BACKEND_STATUS_INVALID_STATE;
+            for (key = 0u; key <= query; ++key)
+                row[key] = (float)((double)row[key] / denominator);
+            for (key = query + 1u; key < sequence_length; ++key)
+                row[key] = 0.0f;
+        }
+    }
+    return ML_BACKEND_STATUS_OK;
+}
+
+static ml_backend_status ml_host_attention_forward_compute(
+    const float* q,
+    const float* k,
+    const float* v,
+    float* out,
+    float* probabilities,
+    size_t group_count,
+    size_t sequence_length,
+    size_t head_dim) {
+    size_t group;
+    size_t query;
+    size_t key;
+    size_t channel;
+    ml_backend_status status = ml_host_attention_probabilities(
+        q, k, probabilities, group_count, sequence_length, head_dim);
+    if (status != ML_BACKEND_STATUS_OK) return status;
+    for (group = 0u; group < group_count; ++group) {
+        const size_t group_base = group * sequence_length;
+        for (query = 0u; query < sequence_length; ++query) {
+            const size_t query_row = group_base + query;
+            const float* row = probabilities + query_row * sequence_length;
+            for (channel = 0u; channel < head_dim; ++channel) {
+                double result = 0.0;
+                for (key = 0u; key <= query; ++key) {
+                    result += (double)row[key] *
+                              (double)v[(group_base + key) * head_dim + channel];
+                }
+                if (!isfinite(result) || fabs(result) > (double)FLT_MAX)
+                    return ML_BACKEND_STATUS_INVALID_STATE;
+                out[query_row * head_dim + channel] = (float)result;
+            }
+        }
+    }
+    return ML_BACKEND_STATUS_OK;
+}
+
+static ml_backend_status ml_host_causal_attention_f32(
+    ml_backend* backend,
+    const void* q_handle,
+    const void* k_handle,
+    const void* v_handle,
+    ml_device_buffer* out,
+    size_t batch_size,
+    size_t sequence_length,
+    size_t d_model,
+    size_t n_heads) {
+    const size_t head_dim = d_model / n_heads;
+    const size_t group_count = batch_size * n_heads;
+    const size_t value_count = group_count * sequence_length * head_dim;
+    const size_t probability_count =
+        group_count * sequence_length * sequence_length;
+    const size_t value_bytes = value_count * sizeof(float);
+    const size_t probability_bytes = probability_count * sizeof(float);
+    void* staged = NULL;
+    void* probability_storage = NULL;
+    ml_backend_status status;
+    if (!all_finite_f32((const float*)q_handle, value_count) ||
+        !all_finite_f32((const float*)k_handle, value_count) ||
+        !all_finite_f32((const float*)v_handle, value_count))
+        return ML_BACKEND_STATUS_INVALID_STATE;
+    status = ml_host_allocate(backend, value_bytes, &staged);
+    if (status == ML_BACKEND_STATUS_OK)
+        status = ml_host_allocate(backend,
+                                  probability_bytes,
+                                  &probability_storage);
+    if (status == ML_BACKEND_STATUS_OK && ml_backend_mock_should_fail(
+            backend, ML_BACKEND_MOCK_FAIL_ATTENTION_FORWARD))
+        status = ML_BACKEND_STATUS_DEVICE_ERROR;
+    if (status == ML_BACKEND_STATUS_OK) {
+        status = ml_host_attention_forward_compute(
+            (const float*)q_handle,
+            (const float*)k_handle,
+            (const float*)v_handle,
+            (float*)staged,
+            (float*)probability_storage,
+            group_count,
+            sequence_length,
+            head_dim);
+    }
+    if (status == ML_BACKEND_STATUS_OK)
+        memcpy(out->_handle, staged, value_bytes);
+    free(probability_storage);
+    free(staged);
+    return status;
+}
+
+static ml_backend_status ml_host_attention_backward_compute(
+    const float* q,
+    const float* k,
+    const float* v,
+    const float* d_out,
+    float* d_q,
+    float* d_k,
+    float* d_v,
+    float* probabilities,
+    float* d_scores,
+    size_t group_count,
+    size_t sequence_length,
+    size_t head_dim) {
+    const double scale = 1.0 / sqrt((double)head_dim);
+    size_t group;
+    size_t query;
+    size_t key;
+    size_t channel;
+    ml_backend_status status = ml_host_attention_probabilities(
+        q, k, probabilities, group_count, sequence_length, head_dim);
+    if (status != ML_BACKEND_STATUS_OK) return status;
+    for (group = 0u; group < group_count; ++group) {
+        const size_t group_base = group * sequence_length;
+        for (query = 0u; query < sequence_length; ++query) {
+            const size_t query_row = group_base + query;
+            const float* probability_row =
+                probabilities + query_row * sequence_length;
+            float* score_row = d_scores + query_row * sequence_length;
+            double softmax_dot = 0.0;
+            for (key = 0u; key <= query; ++key) {
+                const size_t key_row = group_base + key;
+                double d_attention = 0.0;
+                for (channel = 0u; channel < head_dim; ++channel) {
+                    d_attention +=
+                        (double)d_out[query_row * head_dim + channel] *
+                        (double)v[key_row * head_dim + channel];
+                }
+                if (!isfinite(d_attention) ||
+                    fabs(d_attention) > (double)FLT_MAX)
+                    return ML_BACKEND_STATUS_INVALID_STATE;
+                score_row[key] = (float)d_attention;
+                softmax_dot += (double)probability_row[key] * d_attention;
+            }
+            if (!isfinite(softmax_dot))
+                return ML_BACKEND_STATUS_INVALID_STATE;
+            for (key = 0u; key <= query; ++key) {
+                const double score = (double)probability_row[key] *
+                                     ((double)score_row[key] - softmax_dot) *
+                                     scale;
+                if (!isfinite(score) || fabs(score) > (double)FLT_MAX)
+                    return ML_BACKEND_STATUS_INVALID_STATE;
+                score_row[key] = (float)score;
+            }
+            for (key = query + 1u; key < sequence_length; ++key)
+                score_row[key] = 0.0f;
+        }
+        for (query = 0u; query < sequence_length; ++query) {
+            const size_t query_row = group_base + query;
+            for (channel = 0u; channel < head_dim; ++channel) {
+                double sum = 0.0;
+                for (key = 0u; key <= query; ++key) {
+                    sum += (double)d_scores[query_row * sequence_length + key] *
+                           (double)k[(group_base + key) * head_dim + channel];
+                }
+                if (!isfinite(sum) || fabs(sum) > (double)FLT_MAX)
+                    return ML_BACKEND_STATUS_INVALID_STATE;
+                d_q[query_row * head_dim + channel] = (float)sum;
+            }
+        }
+        for (key = 0u; key < sequence_length; ++key) {
+            const size_t key_row = group_base + key;
+            for (channel = 0u; channel < head_dim; ++channel) {
+                double key_sum = 0.0;
+                double value_sum = 0.0;
+                for (query = key; query < sequence_length; ++query) {
+                    const size_t query_row = group_base + query;
+                    key_sum +=
+                        (double)d_scores[query_row * sequence_length + key] *
+                        (double)q[query_row * head_dim + channel];
+                    value_sum +=
+                        (double)probabilities[query_row * sequence_length + key] *
+                        (double)d_out[query_row * head_dim + channel];
+                }
+                if (!isfinite(key_sum) || fabs(key_sum) > (double)FLT_MAX ||
+                    !isfinite(value_sum) ||
+                    fabs(value_sum) > (double)FLT_MAX)
+                    return ML_BACKEND_STATUS_INVALID_STATE;
+                d_k[key_row * head_dim + channel] = (float)key_sum;
+                d_v[key_row * head_dim + channel] = (float)value_sum;
+            }
+        }
+    }
+    return ML_BACKEND_STATUS_OK;
+}
+
+static ml_backend_status ml_host_causal_attention_backward_f32(
+    ml_backend* backend,
+    const void* q_handle,
+    const void* k_handle,
+    const void* v_handle,
+    const void* d_out_handle,
+    ml_device_buffer* packed_out,
+    size_t batch_size,
+    size_t sequence_length,
+    size_t d_model,
+    size_t n_heads) {
+    const size_t head_dim = d_model / n_heads;
+    const size_t group_count = batch_size * n_heads;
+    const size_t value_count = group_count * sequence_length * head_dim;
+    const size_t probability_count =
+        group_count * sequence_length * sequence_length;
+    const size_t value_bytes = value_count * sizeof(float);
+    const size_t total_bytes = value_bytes * 3u;
+    const size_t scratch_bytes = probability_count * sizeof(float);
+    void* staged = NULL;
+    void* probabilities = NULL;
+    void* d_scores = NULL;
+    ml_backend_status status;
+    if (!all_finite_f32((const float*)q_handle, value_count) ||
+        !all_finite_f32((const float*)k_handle, value_count) ||
+        !all_finite_f32((const float*)v_handle, value_count) ||
+        !all_finite_f32((const float*)d_out_handle, value_count))
+        return ML_BACKEND_STATUS_INVALID_STATE;
+    status = ml_host_allocate(backend, total_bytes, &staged);
+    if (status == ML_BACKEND_STATUS_OK)
+        status = ml_host_allocate(backend, scratch_bytes, &probabilities);
+    if (status == ML_BACKEND_STATUS_OK)
+        status = ml_host_allocate(backend, scratch_bytes, &d_scores);
+    if (status == ML_BACKEND_STATUS_OK && ml_backend_mock_should_fail(
+            backend, ML_BACKEND_MOCK_FAIL_ATTENTION_BACKWARD))
+        status = ML_BACKEND_STATUS_DEVICE_ERROR;
+    if (status == ML_BACKEND_STATUS_OK) {
+        status = ml_host_attention_backward_compute(
+            (const float*)q_handle,
+            (const float*)k_handle,
+            (const float*)v_handle,
+            (const float*)d_out_handle,
+            (float*)staged,
+            (float*)((unsigned char*)staged + value_bytes),
+            (float*)((unsigned char*)staged + value_bytes * 2u),
+            (float*)probabilities,
+            (float*)d_scores,
+            group_count,
+            sequence_length,
+            head_dim);
+    }
+    if (status == ML_BACKEND_STATUS_OK)
+        memcpy(packed_out->_handle, staged, total_bytes);
+    free(d_scores);
+    free(probabilities);
+    free(staged);
+    return status;
+}
+
 static void ml_host_destroy(ml_backend* backend) {
     (void)backend;
 }
@@ -349,6 +641,8 @@ static const ml_backend_operations g_host_operations = {
     ml_host_embedding_backward_f32,
     ml_host_layernorm_f32,
     ml_host_layernorm_backward_f32,
+    ml_host_causal_attention_f32,
+    ml_host_causal_attention_backward_f32,
     ml_host_destroy
 };
 
@@ -644,6 +938,12 @@ static ml_backend_status ml_backend_gemm_buffer_size(size_t rows,
     return ml_backend_buffer_size(element_count, sizeof(float), out_size);
 }
 
+static int ml_backend_buffer_ranges_overlap(
+    const ml_device_buffer* first,
+    size_t first_size,
+    const ml_device_buffer* second,
+    size_t second_size);
+
 ml_backend_status ml_backend_gemm_f32(
     ml_backend* backend,
     const ml_device_buffer* a,
@@ -664,8 +964,6 @@ ml_backend_status ml_backend_gemm_f32(
         !ml_device_buffer_is_valid(c) || a->_owner != backend ||
         b->_owner != backend || c->_owner != backend)
         return ML_BACKEND_STATUS_INVALID_STATE;
-    if (c->_handle == a->_handle || c->_handle == b->_handle)
-        return ML_BACKEND_STATUS_INVALID_ARGUMENT;
     status = ml_backend_gemm_buffer_size(m, k, &a_size);
     if (status != ML_BACKEND_STATUS_OK) return status;
     status = ml_backend_gemm_buffer_size(k, n, &b_size);
@@ -674,6 +972,9 @@ ml_backend_status ml_backend_gemm_f32(
     if (status != ML_BACKEND_STATUS_OK) return status;
     if (a->size_bytes < a_size || b->size_bytes < b_size ||
         c->size_bytes < c_size)
+        return ML_BACKEND_STATUS_INVALID_ARGUMENT;
+    if (ml_backend_buffer_ranges_overlap(c, c_size, a, a_size) ||
+        ml_backend_buffer_ranges_overlap(c, c_size, b, b_size))
         return ML_BACKEND_STATUS_INVALID_ARGUMENT;
     operations = (const ml_backend_operations*)backend->_operations;
     return operations->gemm_f32(backend,
@@ -709,6 +1010,63 @@ static ml_backend_status ml_backend_validate_owned_buffer(
     return ML_BACKEND_STATUS_OK;
 }
 
+static int ml_backend_buffer_ranges_overlap(
+    const ml_device_buffer* first,
+    size_t first_size,
+    const ml_device_buffer* second,
+    size_t second_size) {
+    const uintptr_t first_start = (uintptr_t)first->_handle;
+    const uintptr_t second_start = (uintptr_t)second->_handle;
+    uintptr_t first_end;
+    uintptr_t second_end;
+    if (first_size > UINTPTR_MAX - first_start ||
+        second_size > UINTPTR_MAX - second_start)
+        return 1;
+    first_end = first_start + first_size;
+    second_end = second_start + second_size;
+    return first_start < second_end && second_start < first_end;
+}
+
+static ml_backend_status ml_backend_attention_sizes(
+    size_t batch_size,
+    size_t sequence_length,
+    size_t d_model,
+    size_t n_heads,
+    size_t* out_head_dim,
+    size_t* out_group_count,
+    size_t* out_value_bytes,
+    size_t* out_attention_bytes) {
+    size_t head_dim;
+    size_t group_count;
+    size_t head_rows;
+    size_t value_bytes;
+    size_t attention_bytes;
+    ml_backend_status status;
+    if (out_head_dim == NULL || out_group_count == NULL ||
+        out_value_bytes == NULL || out_attention_bytes == NULL ||
+        batch_size == 0u || sequence_length == 0u || d_model == 0u ||
+        n_heads == 0u || d_model % n_heads != 0u)
+        return ML_BACKEND_STATUS_INVALID_ARGUMENT;
+    head_dim = d_model / n_heads;
+    if (batch_size > SIZE_MAX / n_heads)
+        return ML_BACKEND_STATUS_OVERFLOW;
+    group_count = batch_size * n_heads;
+    if (group_count > SIZE_MAX / sequence_length)
+        return ML_BACKEND_STATUS_OVERFLOW;
+    head_rows = group_count * sequence_length;
+    status = ml_backend_matrix_size(head_rows, head_dim, &value_bytes);
+    if (status != ML_BACKEND_STATUS_OK) return status;
+    status = ml_backend_matrix_size(head_rows,
+                                    sequence_length,
+                                    &attention_bytes);
+    if (status != ML_BACKEND_STATUS_OK) return status;
+    *out_head_dim = head_dim;
+    *out_group_count = group_count;
+    *out_value_bytes = value_bytes;
+    *out_attention_bytes = attention_bytes;
+    return ML_BACKEND_STATUS_OK;
+}
+
 ml_backend_status ml_backend_embedding_lookup_f32(
     ml_backend* backend,
     const ml_device_buffer* table,
@@ -734,7 +1092,8 @@ ml_backend_status ml_backend_embedding_lookup_f32(
     if (status != ML_BACKEND_STATUS_OK) return status;
     status = ml_backend_validate_owned_buffer(backend, out, out_bytes);
     if (status != ML_BACKEND_STATUS_OK) return status;
-    if (out->_handle == table->_handle || out->_handle == indices->_handle)
+    if (ml_backend_buffer_ranges_overlap(out, out_bytes, table, table_bytes) ||
+        ml_backend_buffer_ranges_overlap(out, out_bytes, indices, index_count))
         return ML_BACKEND_STATUS_INVALID_ARGUMENT;
     operations = (const ml_backend_operations*)backend->_operations;
     return operations->embedding_lookup_f32(backend,
@@ -771,8 +1130,10 @@ ml_backend_status ml_backend_embedding_backward_f32(
     if (status != ML_BACKEND_STATUS_OK) return status;
     status = ml_backend_validate_owned_buffer(backend, d_out, d_out_bytes);
     if (status != ML_BACKEND_STATUS_OK) return status;
-    if (d_table->_handle == indices->_handle ||
-        d_table->_handle == d_out->_handle)
+    if (ml_backend_buffer_ranges_overlap(
+            d_table, table_bytes, indices, index_count) ||
+        ml_backend_buffer_ranges_overlap(
+            d_table, table_bytes, d_out, d_out_bytes))
         return ML_BACKEND_STATUS_INVALID_ARGUMENT;
     operations = (const ml_backend_operations*)backend->_operations;
     return operations->embedding_backward_f32(backend,
@@ -812,8 +1173,11 @@ ml_backend_status ml_backend_layernorm_f32(
     if (status != ML_BACKEND_STATUS_OK) return status;
     status = ml_backend_validate_owned_buffer(backend, out, matrix_bytes);
     if (status != ML_BACKEND_STATUS_OK) return status;
-    if (out->_handle == x->_handle || out->_handle == gamma->_handle ||
-        out->_handle == beta->_handle)
+    if (ml_backend_buffer_ranges_overlap(out, matrix_bytes, x, matrix_bytes) ||
+        ml_backend_buffer_ranges_overlap(
+            out, matrix_bytes, gamma, feature_bytes) ||
+        ml_backend_buffer_ranges_overlap(
+            out, matrix_bytes, beta, feature_bytes))
         return ML_BACKEND_STATUS_INVALID_ARGUMENT;
     operations = (const ml_backend_operations*)backend->_operations;
     return operations->layernorm_f32(backend,
@@ -899,9 +1263,12 @@ ml_backend_status ml_backend_layernorm_backward_f32(
                                                packed_out,
                                                total_bytes);
     if (status != ML_BACKEND_STATUS_OK) return status;
-    if (packed_out->_handle == x->_handle ||
-        packed_out->_handle == gamma->_handle ||
-        packed_out->_handle == dy->_handle)
+    if (ml_backend_buffer_ranges_overlap(
+            packed_out, total_bytes, x, matrix_bytes) ||
+        ml_backend_buffer_ranges_overlap(
+            packed_out, total_bytes, gamma, feature_bytes) ||
+        ml_backend_buffer_ranges_overlap(
+            packed_out, total_bytes, dy, matrix_bytes))
         return ML_BACKEND_STATUS_INVALID_ARGUMENT;
     operations = (const ml_backend_operations*)backend->_operations;
     return operations->layernorm_backward_f32(backend,
@@ -912,6 +1279,178 @@ ml_backend_status ml_backend_layernorm_backward_f32(
                                               rows,
                                               columns,
                                               epsilon);
+}
+
+ml_backend_status ml_backend_causal_attention_f32(
+    ml_backend* backend,
+    const ml_device_buffer* q,
+    const ml_device_buffer* k,
+    const ml_device_buffer* v,
+    ml_device_buffer* out,
+    size_t batch_size,
+    size_t sequence_length,
+    size_t d_model,
+    size_t n_heads) {
+    const ml_backend_operations* operations;
+    size_t head_dim;
+    size_t group_count;
+    size_t value_bytes;
+    size_t attention_bytes;
+    ml_backend_status status = ml_backend_attention_sizes(
+        batch_size,
+        sequence_length,
+        d_model,
+        n_heads,
+        &head_dim,
+        &group_count,
+        &value_bytes,
+        &attention_bytes);
+    (void)head_dim;
+    (void)group_count;
+    (void)attention_bytes;
+    if (status != ML_BACKEND_STATUS_OK) return status;
+    if (!ml_backend_is_valid(backend)) return ML_BACKEND_STATUS_INVALID_STATE;
+    status = ml_backend_validate_owned_buffer(backend, q, value_bytes);
+    if (status != ML_BACKEND_STATUS_OK) return status;
+    status = ml_backend_validate_owned_buffer(backend, k, value_bytes);
+    if (status != ML_BACKEND_STATUS_OK) return status;
+    status = ml_backend_validate_owned_buffer(backend, v, value_bytes);
+    if (status != ML_BACKEND_STATUS_OK) return status;
+    status = ml_backend_validate_owned_buffer(backend, out, value_bytes);
+    if (status != ML_BACKEND_STATUS_OK) return status;
+    if (ml_backend_buffer_ranges_overlap(out, value_bytes, q, value_bytes) ||
+        ml_backend_buffer_ranges_overlap(out, value_bytes, k, value_bytes) ||
+        ml_backend_buffer_ranges_overlap(out, value_bytes, v, value_bytes))
+        return ML_BACKEND_STATUS_INVALID_ARGUMENT;
+    operations = (const ml_backend_operations*)backend->_operations;
+    return operations->causal_attention_f32(backend,
+                                             q->_handle,
+                                             k->_handle,
+                                             v->_handle,
+                                             out,
+                                             batch_size,
+                                             sequence_length,
+                                             d_model,
+                                             n_heads);
+}
+
+ml_backend_status ml_backend_causal_attention_backward_layout(
+    size_t batch_size,
+    size_t sequence_length,
+    size_t d_model,
+    size_t n_heads,
+    size_t* out_dk_offset_bytes,
+    size_t* out_dv_offset_bytes,
+    size_t* out_total_size_bytes) {
+    size_t head_dim;
+    size_t group_count;
+    size_t value_bytes;
+    size_t attention_bytes;
+    size_t dv_offset;
+    size_t total_size;
+    ml_backend_status status;
+    if (out_dk_offset_bytes == NULL || out_dv_offset_bytes == NULL ||
+        out_total_size_bytes == NULL ||
+        out_dk_offset_bytes == out_dv_offset_bytes ||
+        out_dk_offset_bytes == out_total_size_bytes ||
+        out_dv_offset_bytes == out_total_size_bytes)
+        return ML_BACKEND_STATUS_INVALID_ARGUMENT;
+    status = ml_backend_attention_sizes(batch_size,
+                                         sequence_length,
+                                         d_model,
+                                         n_heads,
+                                         &head_dim,
+                                         &group_count,
+                                         &value_bytes,
+                                         &attention_bytes);
+    (void)head_dim;
+    (void)group_count;
+    (void)attention_bytes;
+    if (status != ML_BACKEND_STATUS_OK) return status;
+    if (value_bytes > SIZE_MAX - value_bytes)
+        return ML_BACKEND_STATUS_OVERFLOW;
+    dv_offset = value_bytes + value_bytes;
+    if (dv_offset > SIZE_MAX - value_bytes)
+        return ML_BACKEND_STATUS_OVERFLOW;
+    total_size = dv_offset + value_bytes;
+    *out_dk_offset_bytes = value_bytes;
+    *out_dv_offset_bytes = dv_offset;
+    *out_total_size_bytes = total_size;
+    return ML_BACKEND_STATUS_OK;
+}
+
+ml_backend_status ml_backend_causal_attention_backward_f32(
+    ml_backend* backend,
+    const ml_device_buffer* q,
+    const ml_device_buffer* k,
+    const ml_device_buffer* v,
+    const ml_device_buffer* d_out,
+    ml_device_buffer* packed_out,
+    size_t batch_size,
+    size_t sequence_length,
+    size_t d_model,
+    size_t n_heads) {
+    const ml_backend_operations* operations;
+    size_t head_dim;
+    size_t group_count;
+    size_t value_bytes;
+    size_t attention_bytes;
+    size_t dk_offset;
+    size_t dv_offset;
+    size_t total_size;
+    ml_backend_status status = ml_backend_attention_sizes(
+        batch_size,
+        sequence_length,
+        d_model,
+        n_heads,
+        &head_dim,
+        &group_count,
+        &value_bytes,
+        &attention_bytes);
+    (void)head_dim;
+    (void)group_count;
+    (void)attention_bytes;
+    if (status != ML_BACKEND_STATUS_OK) return status;
+    status = ml_backend_causal_attention_backward_layout(
+        batch_size,
+        sequence_length,
+        d_model,
+        n_heads,
+        &dk_offset,
+        &dv_offset,
+        &total_size);
+    if (status != ML_BACKEND_STATUS_OK) return status;
+    if (!ml_backend_is_valid(backend)) return ML_BACKEND_STATUS_INVALID_STATE;
+    status = ml_backend_validate_owned_buffer(backend, q, value_bytes);
+    if (status != ML_BACKEND_STATUS_OK) return status;
+    status = ml_backend_validate_owned_buffer(backend, k, value_bytes);
+    if (status != ML_BACKEND_STATUS_OK) return status;
+    status = ml_backend_validate_owned_buffer(backend, v, value_bytes);
+    if (status != ML_BACKEND_STATUS_OK) return status;
+    status = ml_backend_validate_owned_buffer(backend, d_out, value_bytes);
+    if (status != ML_BACKEND_STATUS_OK) return status;
+    status = ml_backend_validate_owned_buffer(backend, packed_out, total_size);
+    if (status != ML_BACKEND_STATUS_OK) return status;
+    if (ml_backend_buffer_ranges_overlap(
+            packed_out, total_size, q, value_bytes) ||
+        ml_backend_buffer_ranges_overlap(
+            packed_out, total_size, k, value_bytes) ||
+        ml_backend_buffer_ranges_overlap(
+            packed_out, total_size, v, value_bytes) ||
+        ml_backend_buffer_ranges_overlap(
+            packed_out, total_size, d_out, value_bytes))
+        return ML_BACKEND_STATUS_INVALID_ARGUMENT;
+    operations = (const ml_backend_operations*)backend->_operations;
+    return operations->causal_attention_backward_f32(backend,
+                                                      q->_handle,
+                                                      k->_handle,
+                                                      v->_handle,
+                                                      d_out->_handle,
+                                                      packed_out,
+                                                      batch_size,
+                                                      sequence_length,
+                                                      d_model,
+                                                      n_heads);
 }
 
 ml_backend_status ml_backend_mock_set_fault(

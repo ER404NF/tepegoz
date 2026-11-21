@@ -51,9 +51,10 @@ explicit backend selection, identity and precision queries, checked buffer
 sizing, owned allocation/free, bounded H2D/D2H copies, synchronization,
 failure preservation, and row-major FP32 GEMM. CUDA 13.4 physically enumerates
 the RTX 4060, completes byte-exact copies, and runs the bounded cuBLASLt known
-answer. The first Phase 4 slice also runs byte embedding gather/scatter-add and
-LayerNorm forward/backward on the GPU against the CPU oracle; requesting CUDA
-never falls back to CPU. SC1 and Phase 4 remain incomplete. See
+answer. Phase 4 now also runs byte embedding gather/scatter-add, LayerNorm, and
+multi-head causal attention forward/backward on the GPU against the CPU oracle;
+requesting CUDA never falls back to CPU. Residual/MLP, optimizer, and complete
+FP32 model integration remain, so SC1 and Phase 4 are incomplete. See
 `docs/SC1_EXECUTION_PLAN.md`, `docs/SC1_ENVIRONMENT_REPORT.md`, and
 `docs/SC1_BACKEND_ABI.md`. This is bounded progress, not SC1 approval.
 
