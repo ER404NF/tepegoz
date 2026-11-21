@@ -25,7 +25,7 @@ static int ml_backend_precision_is_valid(ml_backend_precision precision) {
 static int ml_backend_mock_operation_is_valid(
     ml_backend_mock_operation operation) {
     return operation >= ML_BACKEND_MOCK_FAIL_ALLOCATION &&
-           operation <= ML_BACKEND_MOCK_FAIL_RESIDUAL_ADD;
+           operation <= ML_BACKEND_MOCK_FAIL_RELU_BACKWARD;
 }
 
 const char* ml_backend_status_to_string(ml_backend_status status) {
@@ -662,6 +662,65 @@ static ml_backend_status ml_host_residual_add_f32(
     return status;
 }
 
+static ml_backend_status ml_host_relu_f32(
+    ml_backend* backend,
+    const void* input_handle,
+    ml_device_buffer* out,
+    size_t rows,
+    size_t columns) {
+    const size_t count = rows * columns;
+    const size_t size_bytes = count * sizeof(float);
+    const float* input = (const float*)input_handle;
+    float* staged = NULL;
+    size_t index;
+    ml_backend_status status;
+    if (!all_finite_f32(input, count))
+        return ML_BACKEND_STATUS_INVALID_STATE;
+    status = ml_host_allocate(backend, size_bytes, (void**)&staged);
+    if (status == ML_BACKEND_STATUS_OK && ml_backend_mock_should_fail(
+            backend, ML_BACKEND_MOCK_FAIL_RELU_FORWARD))
+        status = ML_BACKEND_STATUS_DEVICE_ERROR;
+    if (status == ML_BACKEND_STATUS_OK) {
+        for (index = 0u; index < count; ++index)
+            staged[index] = input[index] > 0.0f ? input[index] : 0.0f;
+        memcpy(out->_handle, staged, size_bytes);
+    }
+    free(staged);
+    return status;
+}
+
+static ml_backend_status ml_host_relu_backward_f32(
+    ml_backend* backend,
+    const void* pre_activation_handle,
+    const void* d_out_handle,
+    ml_device_buffer* d_input,
+    size_t rows,
+    size_t columns) {
+    const size_t count = rows * columns;
+    const size_t size_bytes = count * sizeof(float);
+    const float* pre_activation = (const float*)pre_activation_handle;
+    const float* d_out = (const float*)d_out_handle;
+    float* staged = NULL;
+    size_t index;
+    ml_backend_status status;
+    if (!all_finite_f32(pre_activation, count) ||
+        !all_finite_f32(d_out, count))
+        return ML_BACKEND_STATUS_INVALID_STATE;
+    status = ml_host_allocate(backend, size_bytes, (void**)&staged);
+    if (status == ML_BACKEND_STATUS_OK && ml_backend_mock_should_fail(
+            backend, ML_BACKEND_MOCK_FAIL_RELU_BACKWARD))
+        status = ML_BACKEND_STATUS_DEVICE_ERROR;
+    if (status == ML_BACKEND_STATUS_OK) {
+        for (index = 0u; index < count; ++index)
+            staged[index] = pre_activation[index] > 0.0f
+                ? d_out[index]
+                : 0.0f;
+        memcpy(d_input->_handle, staged, size_bytes);
+    }
+    free(staged);
+    return status;
+}
+
 static void ml_host_destroy(ml_backend* backend) {
     (void)backend;
 }
@@ -680,6 +739,8 @@ static const ml_backend_operations g_host_operations = {
     ml_host_causal_attention_f32,
     ml_host_causal_attention_backward_f32,
     ml_host_residual_add_f32,
+    ml_host_relu_f32,
+    ml_host_relu_backward_f32,
     ml_host_destroy
 };
 
@@ -1521,6 +1582,64 @@ ml_backend_status ml_backend_residual_add_f32(
                                          out,
                                          rows,
                                          columns);
+}
+
+ml_backend_status ml_backend_relu_f32(
+    ml_backend* backend,
+    const ml_device_buffer* input,
+    ml_device_buffer* out,
+    size_t rows,
+    size_t columns) {
+    const ml_backend_operations* operations;
+    size_t matrix_bytes;
+    ml_backend_status status = ml_backend_matrix_size(
+        rows, columns, &matrix_bytes);
+    if (status != ML_BACKEND_STATUS_OK) return status;
+    if (!ml_backend_is_valid(backend)) return ML_BACKEND_STATUS_INVALID_STATE;
+    status = ml_backend_validate_owned_buffer(backend, input, matrix_bytes);
+    if (status != ML_BACKEND_STATUS_OK) return status;
+    status = ml_backend_validate_owned_buffer(backend, out, matrix_bytes);
+    if (status != ML_BACKEND_STATUS_OK) return status;
+    if (ml_backend_buffer_ranges_overlap(
+            out, matrix_bytes, input, matrix_bytes))
+        return ML_BACKEND_STATUS_INVALID_ARGUMENT;
+    operations = (const ml_backend_operations*)backend->_operations;
+    return operations->relu_f32(
+        backend, input->_handle, out, rows, columns);
+}
+
+ml_backend_status ml_backend_relu_backward_f32(
+    ml_backend* backend,
+    const ml_device_buffer* pre_activation,
+    const ml_device_buffer* d_out,
+    ml_device_buffer* d_input,
+    size_t rows,
+    size_t columns) {
+    const ml_backend_operations* operations;
+    size_t matrix_bytes;
+    ml_backend_status status = ml_backend_matrix_size(
+        rows, columns, &matrix_bytes);
+    if (status != ML_BACKEND_STATUS_OK) return status;
+    if (!ml_backend_is_valid(backend)) return ML_BACKEND_STATUS_INVALID_STATE;
+    status = ml_backend_validate_owned_buffer(
+        backend, pre_activation, matrix_bytes);
+    if (status != ML_BACKEND_STATUS_OK) return status;
+    status = ml_backend_validate_owned_buffer(backend, d_out, matrix_bytes);
+    if (status != ML_BACKEND_STATUS_OK) return status;
+    status = ml_backend_validate_owned_buffer(backend, d_input, matrix_bytes);
+    if (status != ML_BACKEND_STATUS_OK) return status;
+    if (ml_backend_buffer_ranges_overlap(
+            d_input, matrix_bytes, pre_activation, matrix_bytes) ||
+        ml_backend_buffer_ranges_overlap(
+            d_input, matrix_bytes, d_out, matrix_bytes))
+        return ML_BACKEND_STATUS_INVALID_ARGUMENT;
+    operations = (const ml_backend_operations*)backend->_operations;
+    return operations->relu_backward_f32(backend,
+                                          pre_activation->_handle,
+                                          d_out->_handle,
+                                          d_input,
+                                          rows,
+                                          columns);
 }
 
 ml_backend_status ml_backend_mock_set_fault(

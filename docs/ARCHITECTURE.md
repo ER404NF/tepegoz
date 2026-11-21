@@ -2477,6 +2477,17 @@ separate residual-backward API would duplicate the same identity-plus-add
 operation without adding a distinct contract, so backward routing uses this
 primitive directly.
 
+Revision 6 adds out-of-place FP32 ReLU forward/backward while retaining the
+existing transformer's activation choice and zero-derivative convention.
+Backward consumes the pre-activation, not the post-ReLU result, and defines
+`d_input = pre_activation > 0 ? d_out : 0`; this distinguishes the exact
+boundary at zero without storing extra activation state. Both finite backward
+inputs may alias each other, but output overlap is rejected. CPU/mock stage the
+result prefix, while CUDA stages the complete destination allocation, validates
+inputs on device, launches the activation kernel, synchronizes, and commits by
+one handle swap. Failures therefore preserve both the prefix and oversized
+tail. GELU/SwiGLU remain outside the current transformer contract.
+
 ## Milestone gates
 
 `ml_milestone_gate.c` prints a PASS/FAIL report per milestone. Each gate

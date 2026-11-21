@@ -50,7 +50,9 @@ typedef enum {
     ML_BACKEND_MOCK_FAIL_LAYERNORM_BACKWARD = 8,
     ML_BACKEND_MOCK_FAIL_ATTENTION_FORWARD = 9,
     ML_BACKEND_MOCK_FAIL_ATTENTION_BACKWARD = 10,
-    ML_BACKEND_MOCK_FAIL_RESIDUAL_ADD = 11
+    ML_BACKEND_MOCK_FAIL_RESIDUAL_ADD = 11,
+    ML_BACKEND_MOCK_FAIL_RELU_FORWARD = 12,
+    ML_BACKEND_MOCK_FAIL_RELU_BACKWARD = 13
 } ml_backend_mock_operation;
 
 typedef struct {
@@ -83,7 +85,7 @@ typedef struct {
     char _name[ML_BACKEND_DEVICE_NAME_CAPACITY];
     int _mock_fail_operation;
     size_t _mock_fail_occurrence;
-    size_t _mock_operation_counts[12];
+    size_t _mock_operation_counts[14];
 } ml_backend;
 
 /*
@@ -334,6 +336,35 @@ ml_backend_status ml_backend_residual_add_f32(
     const ml_device_buffer* left,
     const ml_device_buffer* right,
     ml_device_buffer* out,
+    size_t rows,
+    size_t columns);
+
+/*
+ * Elementwise FP32 ReLU over a checked row-major matrix. input must be finite
+ * and out must not overlap it, including partial overlap. Failure preserves
+ * out and its entire advertised capacity; success changes only the required
+ * matrix prefix and is synchronized before return. At zero, ReLU returns zero.
+ */
+ml_backend_status ml_backend_relu_f32(
+    ml_backend* backend,
+    const ml_device_buffer* input,
+    ml_device_buffer* out,
+    size_t rows,
+    size_t columns);
+
+/*
+ * ReLU backward from the finite pre-activation and finite upstream gradient:
+ *   d_input = pre_activation > 0 ? d_out : 0.
+ * The two inputs may alias each other. d_input must not overlap either input,
+ * including partial overlap. Failure preserves d_input and its entire
+ * advertised capacity; success changes only the required matrix prefix and is
+ * synchronized before return. The derivative at zero is defined as zero.
+ */
+ml_backend_status ml_backend_relu_backward_f32(
+    ml_backend* backend,
+    const ml_device_buffer* pre_activation,
+    const ml_device_buffer* d_out,
+    ml_device_buffer* d_input,
     size_t rows,
     size_t columns);
 

@@ -2229,8 +2229,9 @@ evidence remains open. This evidence does not complete or approve SC1. See
 Phase 4 is now **IN PROGRESS**. Its verified bounded slices provide
 backend-neutral byte embedding gather/scatter-add, row-wise FP32 LayerNorm,
 head-major multi-head causal attention forward/backward, and checked residual
-addition for forward and backward accumulation. CPU/mock known answers and
-adverse ownership/shape/complete-and-partial-alias/numeric/fault cases pass,
+addition for forward and backward accumulation, plus ReLU forward/backward.
+CPU/mock known answers and adverse ownership/shape/complete-and-partial-alias/
+numeric/fault cases pass,
 and physical CUDA results match the CPU oracle within absolute `2e-5` plus
 relative `2e-5`. Multi-output backward operations use packed transactional
 buffers; attention tests prove per-head causal isolation and exact masked
@@ -2238,13 +2239,16 @@ gradient behavior. Residual tests prove input-input alias support, output
 overlap rejection, finite-sum enforcement, tail preservation, late-allocation
 cleanup, injected execution failure, and immediate reuse. Fresh MSVC and local
 GCC CPU-only Debug/Release suites pass 24/24; physical CUDA Debug/Release suites
-pass 26/26. CUDA-enabled CTest scopes its runtime DLL path so clean-shell
-execution needs no manual Toolkit `PATH` edit. Compute Sanitizer still cannot
+pass 26/26. ReLU coverage includes signed zero, the zero-derivative convention,
+input-input aliasing in backward, complete and partial output-overlap rejection,
+non-finite inputs, late allocation failure, output/tail preservation, and reuse.
+CUDA-enabled CTest scopes its runtime DLL path so clean-shell execution needs
+no manual Toolkit `PATH` edit. Compute Sanitizer still cannot
 instrument because the required WDDM debugger-interface registry key is absent;
 zero reported allocations are not clean memcheck evidence. These slices do not
-complete Phase 4 or SC1: MLP activation/forward/backward, optimizer conformance,
-and complete FP32 model integration remain, followed by mixed precision and
-end-to-end evidence.
+complete Phase 4 or SC1: MLP forward/backward composition, optimizer
+conformance, and complete FP32 model integration remain, followed by mixed
+precision and end-to-end evidence.
 
 - Device abstraction does not leak into model correctness APIs.
 - CPU reference path remains the numerical oracle.

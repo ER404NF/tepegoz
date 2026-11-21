@@ -507,6 +507,29 @@ static __global__ void ml_cuda_residual_add_kernel(
     }
 }
 
+static __global__ void ml_cuda_relu_kernel(
+    const float* input,
+    float* out,
+    size_t count) {
+    size_t index = static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+    const size_t stride = static_cast<size_t>(blockDim.x) * gridDim.x;
+    for (; index < count; index += stride)
+        out[index] = input[index] > 0.0f ? input[index] : 0.0f;
+}
+
+static __global__ void ml_cuda_relu_backward_kernel(
+    const float* pre_activation,
+    const float* d_out,
+    float* d_input,
+    size_t count) {
+    size_t index = static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+    const size_t stride = static_cast<size_t>(blockDim.x) * gridDim.x;
+    for (; index < count; index += stride)
+        d_input[index] = pre_activation[index] > 0.0f
+            ? d_out[index]
+            : 0.0f;
+}
+
 static ml_backend_status ml_cuda_runtime_status(cudaError_t status) {
     switch (status) {
         case cudaSuccess: return ML_BACKEND_STATUS_OK;
@@ -1374,6 +1397,91 @@ static ml_backend_status ml_cuda_residual_add_f32(
         out, staged, numeric_status, nullptr, nullptr, status);
 }
 
+static ml_backend_status ml_cuda_relu_f32(
+    ml_backend* backend,
+    const void* input,
+    ml_device_buffer* out,
+    size_t rows,
+    size_t columns) {
+    const size_t count = rows * columns;
+    void* staged = nullptr;
+    int* numeric_status = nullptr;
+    ml_backend_status status = ml_cuda_select(backend);
+    if (status != ML_BACKEND_STATUS_OK) return status;
+    status = ml_cuda_stage_output(backend, out, &staged);
+    if (status == ML_BACKEND_STATUS_OK)
+        status = ml_cuda_temporary_allocate(
+            backend,
+            sizeof(*numeric_status),
+            reinterpret_cast<void**>(&numeric_status));
+    if (status == ML_BACKEND_STATUS_OK)
+        status = ml_cuda_runtime_status(
+            cudaMemset(numeric_status, 0, sizeof(*numeric_status)));
+    if (status == ML_BACKEND_STATUS_OK && ml_cuda_should_fail_model_operation(
+            backend, ML_BACKEND_MOCK_FAIL_RELU_FORWARD))
+        status = ML_BACKEND_STATUS_DEVICE_ERROR;
+    if (status == ML_BACKEND_STATUS_OK) {
+        ml_cuda_validate_finite_kernel<<<ml_cuda_block_count(count), 256>>>(
+            static_cast<const float*>(input), count, numeric_status);
+        status = ml_cuda_launch_status();
+    }
+    if (status == ML_BACKEND_STATUS_OK) {
+        ml_cuda_relu_kernel<<<ml_cuda_block_count(count), 256>>>(
+            static_cast<const float*>(input),
+            static_cast<float*>(staged),
+            count);
+        status = ml_cuda_launch_status();
+    }
+    return ml_cuda_finish_single_output(
+        out, staged, numeric_status, nullptr, nullptr, status);
+}
+
+static ml_backend_status ml_cuda_relu_backward_f32(
+    ml_backend* backend,
+    const void* pre_activation,
+    const void* d_out,
+    ml_device_buffer* d_input,
+    size_t rows,
+    size_t columns) {
+    const size_t count = rows * columns;
+    void* staged = nullptr;
+    int* numeric_status = nullptr;
+    ml_backend_status status = ml_cuda_select(backend);
+    if (status != ML_BACKEND_STATUS_OK) return status;
+    status = ml_cuda_stage_output(backend, d_input, &staged);
+    if (status == ML_BACKEND_STATUS_OK)
+        status = ml_cuda_temporary_allocate(
+            backend,
+            sizeof(*numeric_status),
+            reinterpret_cast<void**>(&numeric_status));
+    if (status == ML_BACKEND_STATUS_OK)
+        status = ml_cuda_runtime_status(
+            cudaMemset(numeric_status, 0, sizeof(*numeric_status)));
+    if (status == ML_BACKEND_STATUS_OK && ml_cuda_should_fail_model_operation(
+            backend, ML_BACKEND_MOCK_FAIL_RELU_BACKWARD))
+        status = ML_BACKEND_STATUS_DEVICE_ERROR;
+    if (status == ML_BACKEND_STATUS_OK) {
+        ml_cuda_validate_finite_kernel<<<ml_cuda_block_count(count), 256>>>(
+            static_cast<const float*>(pre_activation), count, numeric_status);
+        status = ml_cuda_launch_status();
+    }
+    if (status == ML_BACKEND_STATUS_OK) {
+        ml_cuda_validate_finite_kernel<<<ml_cuda_block_count(count), 256>>>(
+            static_cast<const float*>(d_out), count, numeric_status);
+        status = ml_cuda_launch_status();
+    }
+    if (status == ML_BACKEND_STATUS_OK) {
+        ml_cuda_relu_backward_kernel<<<ml_cuda_block_count(count), 256>>>(
+            static_cast<const float*>(pre_activation),
+            static_cast<const float*>(d_out),
+            static_cast<float*>(staged),
+            count);
+        status = ml_cuda_launch_status();
+    }
+    return ml_cuda_finish_single_output(
+        d_input, staged, numeric_status, nullptr, nullptr, status);
+}
+
 static void ml_cuda_destroy(ml_backend* backend) {
     std::free(backend->_context);
     backend->_context = nullptr;
@@ -1393,6 +1501,8 @@ static const ml_backend_operations g_cuda_operations = {
     ml_cuda_causal_attention_f32,
     ml_cuda_causal_attention_backward_f32,
     ml_cuda_residual_add_f32,
+    ml_cuda_relu_f32,
+    ml_cuda_relu_backward_f32,
     ml_cuda_destroy
 };
 
@@ -1506,7 +1616,7 @@ extern "C" ml_backend_status ml_backend_cuda_test_fail_next_model_operation(
         backend->_kind != static_cast<int>(ML_BACKEND_KIND_CUDA))
         return ML_BACKEND_STATUS_INVALID_STATE;
     if (operation < ML_BACKEND_MOCK_FAIL_EMBEDDING_LOOKUP ||
-        operation > ML_BACKEND_MOCK_FAIL_RESIDUAL_ADD)
+        operation > ML_BACKEND_MOCK_FAIL_RELU_BACKWARD)
         return ML_BACKEND_STATUS_INVALID_ARGUMENT;
     context = static_cast<ml_cuda_context*>(backend->_context);
     if (context == nullptr) return ML_BACKEND_STATUS_INVALID_STATE;

@@ -970,6 +970,168 @@ static int test_residual_validation_and_faults(void) {
     return 1;
 }
 
+static int test_relu_known_answers(ml_backend_kind kind) {
+    const float input_values[6] = {-2.0f, -0.0f, 0.0f, 3.0f, -4.0f, 5.0f};
+    const float upstream_values[6] = {7.0f, 8.0f, 9.0f, -2.0f, 3.0f, 0.5f};
+    const float expected_forward[6] = {0.0f, 0.0f, 0.0f, 3.0f, 0.0f, 5.0f};
+    const float expected_backward[6] = {0.0f, 0.0f, 0.0f, -2.0f, 0.0f, 0.5f};
+    const float sentinel[8] = {
+        -51.0f, -52.0f, -53.0f, -54.0f,
+        -55.0f, -56.0f, -57.0f, -58.0f
+    };
+    float result[8];
+    ml_backend backend;
+    ml_device_buffer input;
+    ml_device_buffer upstream;
+    ml_device_buffer output;
+
+    ml_backend_empty(&backend);
+    CHECK(ml_backend_init(&backend, kind, 0) == ML_BACKEND_STATUS_OK);
+    CHECK(allocate_values(&backend, input_values, sizeof(input_values), &input));
+    CHECK(allocate_values(&backend, upstream_values,
+                          sizeof(upstream_values), &upstream));
+    CHECK(allocate_values(&backend, sentinel, sizeof(sentinel), &output));
+    CHECK(ml_backend_relu_f32(&backend, &input, &output, 2u, 3u) ==
+          ML_BACKEND_STATUS_OK);
+    CHECK(read_values(&backend, result, sizeof(result), &output));
+    CHECK(memcmp(result, expected_forward, sizeof(expected_forward)) == 0);
+    CHECK(result[6] == sentinel[6] && result[7] == sentinel[7]);
+
+    CHECK(ml_backend_copy_to_device(&backend, &output, 0u, sentinel,
+                                    sizeof(sentinel)) == ML_BACKEND_STATUS_OK);
+    CHECK(ml_backend_relu_backward_f32(
+              &backend, &input, &upstream, &output, 2u, 3u) ==
+          ML_BACKEND_STATUS_OK);
+    CHECK(read_values(&backend, result, sizeof(result), &output));
+    CHECK(memcmp(result, expected_backward, sizeof(expected_backward)) == 0);
+    CHECK(result[6] == sentinel[6] && result[7] == sentinel[7]);
+
+    CHECK(ml_backend_copy_to_device(&backend, &output, 0u, sentinel,
+                                    sizeof(sentinel)) == ML_BACKEND_STATUS_OK);
+    CHECK(ml_backend_relu_backward_f32(
+              &backend, &input, &input, &output, 2u, 3u) ==
+          ML_BACKEND_STATUS_OK);
+    CHECK(read_values(&backend, result, sizeof(result), &output));
+    CHECK(result[0] == 0.0f && result[1] == 0.0f && result[2] == 0.0f &&
+          result[3] == 3.0f && result[4] == 0.0f && result[5] == 5.0f);
+
+    CHECK(ml_device_buffer_free(&backend, &output) == ML_BACKEND_STATUS_OK);
+    CHECK(ml_device_buffer_free(&backend, &upstream) == ML_BACKEND_STATUS_OK);
+    CHECK(ml_device_buffer_free(&backend, &input) == ML_BACKEND_STATUS_OK);
+    CHECK(ml_backend_free(&backend) == ML_BACKEND_STATUS_OK);
+    return 1;
+}
+
+static int test_relu_validation_and_faults(void) {
+    float input_values[4] = {-1.0f, 0.0f, 2.0f, 3.0f};
+    float upstream_values[4] = {4.0f, 5.0f, 6.0f, 7.0f};
+    const float sentinel[6] = {
+        -61.0f, -62.0f, -63.0f, -64.0f, -65.0f, -66.0f
+    };
+    const float expected_forward[4] = {0.0f, 0.0f, 2.0f, 3.0f};
+    float result[6];
+    ml_backend backend;
+    ml_backend other_backend;
+    ml_device_buffer input;
+    ml_device_buffer upstream;
+    ml_device_buffer output;
+    ml_device_buffer undersized;
+    ml_device_buffer partial_alias;
+
+    ml_backend_empty(&backend);
+    ml_backend_empty(&other_backend);
+    CHECK(ml_backend_init(&backend, ML_BACKEND_KIND_MOCK, 0) ==
+          ML_BACKEND_STATUS_OK);
+    CHECK(ml_backend_init(&other_backend, ML_BACKEND_KIND_CPU, 0) ==
+          ML_BACKEND_STATUS_OK);
+    CHECK(allocate_values(&backend, input_values, sizeof(input_values), &input));
+    CHECK(allocate_values(&backend, upstream_values,
+                          sizeof(upstream_values), &upstream));
+    CHECK(allocate_values(&backend, sentinel, sizeof(sentinel), &output));
+    CHECK(allocate_values(&backend, sentinel, sizeof(float), &undersized));
+
+    CHECK(ml_backend_relu_f32(&backend, &input, &output, 0u, 4u) ==
+          ML_BACKEND_STATUS_INVALID_ARGUMENT);
+    CHECK(ml_backend_relu_f32(&backend, &input, &output,
+                              (size_t)INT32_MAX + 1u, 1u) ==
+          ML_BACKEND_STATUS_OVERFLOW);
+    CHECK(ml_backend_relu_f32(&backend, &input, &undersized, 2u, 2u) ==
+          ML_BACKEND_STATUS_INVALID_ARGUMENT);
+    CHECK(ml_backend_relu_f32(&other_backend, &input, &output, 2u, 2u) ==
+          ML_BACKEND_STATUS_INVALID_STATE);
+    CHECK(ml_backend_relu_f32(&backend, &input, &input, 2u, 2u) ==
+          ML_BACKEND_STATUS_INVALID_ARGUMENT);
+    partial_alias = input;
+    partial_alias._handle = (unsigned char*)input._handle + sizeof(float);
+    partial_alias.size_bytes = sizeof(input_values);
+    CHECK(ml_backend_relu_f32(&backend, &input, &partial_alias, 2u, 2u) ==
+          ML_BACKEND_STATUS_INVALID_ARGUMENT);
+    CHECK(ml_backend_relu_backward_f32(
+              &backend, &input, &upstream, &upstream, 2u, 2u) ==
+          ML_BACKEND_STATUS_INVALID_ARGUMENT);
+    partial_alias = upstream;
+    partial_alias._handle =
+        (unsigned char*)upstream._handle + sizeof(float);
+    partial_alias.size_bytes = sizeof(upstream_values);
+    CHECK(ml_backend_relu_backward_f32(
+              &backend, &input, &upstream, &partial_alias, 2u, 2u) ==
+          ML_BACKEND_STATUS_INVALID_ARGUMENT);
+
+    input_values[0] = NAN;
+    CHECK(ml_backend_copy_to_device(&backend, &input, 0u, input_values,
+                                    sizeof(input_values)) == ML_BACKEND_STATUS_OK);
+    CHECK(ml_backend_relu_f32(&backend, &input, &output, 2u, 2u) ==
+          ML_BACKEND_STATUS_INVALID_STATE);
+    CHECK(ml_backend_relu_backward_f32(
+              &backend, &input, &upstream, &output, 2u, 2u) ==
+          ML_BACKEND_STATUS_INVALID_STATE);
+    input_values[0] = -1.0f;
+    CHECK(ml_backend_copy_to_device(&backend, &input, 0u, input_values,
+                                    sizeof(input_values)) == ML_BACKEND_STATUS_OK);
+    upstream_values[0] = INFINITY;
+    CHECK(ml_backend_copy_to_device(&backend, &upstream, 0u, upstream_values,
+                                    sizeof(upstream_values)) == ML_BACKEND_STATUS_OK);
+    CHECK(ml_backend_relu_backward_f32(
+              &backend, &input, &upstream, &output, 2u, 2u) ==
+          ML_BACKEND_STATUS_INVALID_STATE);
+    upstream_values[0] = 4.0f;
+    CHECK(ml_backend_copy_to_device(&backend, &upstream, 0u, upstream_values,
+                                    sizeof(upstream_values)) == ML_BACKEND_STATUS_OK);
+
+    CHECK(ml_backend_mock_set_fault(&backend,
+                                    ML_BACKEND_MOCK_FAIL_ALLOCATION,
+                                    1u) == ML_BACKEND_STATUS_OK);
+    CHECK(ml_backend_relu_f32(&backend, &input, &output, 2u, 2u) ==
+          ML_BACKEND_STATUS_OUT_OF_MEMORY);
+    CHECK(ml_backend_mock_set_fault(&backend,
+                                    ML_BACKEND_MOCK_FAIL_RELU_FORWARD,
+                                    1u) == ML_BACKEND_STATUS_OK);
+    CHECK(ml_backend_relu_f32(&backend, &input, &output, 2u, 2u) ==
+          ML_BACKEND_STATUS_DEVICE_ERROR);
+    CHECK(ml_backend_mock_set_fault(&backend,
+                                    ML_BACKEND_MOCK_FAIL_RELU_BACKWARD,
+                                    1u) == ML_BACKEND_STATUS_OK);
+    CHECK(ml_backend_relu_backward_f32(
+              &backend, &input, &upstream, &output, 2u, 2u) ==
+          ML_BACKEND_STATUS_DEVICE_ERROR);
+    CHECK(read_values(&backend, result, sizeof(result), &output));
+    CHECK(memcmp(result, sentinel, sizeof(sentinel)) == 0);
+    CHECK(ml_backend_mock_reset_faults(&backend) == ML_BACKEND_STATUS_OK);
+    CHECK(ml_backend_relu_f32(&backend, &input, &output, 2u, 2u) ==
+          ML_BACKEND_STATUS_OK);
+    CHECK(read_values(&backend, result, sizeof(result), &output));
+    CHECK(memcmp(result, expected_forward, sizeof(expected_forward)) == 0);
+    CHECK(result[4] == sentinel[4] && result[5] == sentinel[5]);
+
+    CHECK(ml_device_buffer_free(&backend, &undersized) == ML_BACKEND_STATUS_OK);
+    CHECK(ml_device_buffer_free(&backend, &output) == ML_BACKEND_STATUS_OK);
+    CHECK(ml_device_buffer_free(&backend, &upstream) == ML_BACKEND_STATUS_OK);
+    CHECK(ml_device_buffer_free(&backend, &input) == ML_BACKEND_STATUS_OK);
+    CHECK(ml_backend_free(&other_backend) == ML_BACKEND_STATUS_OK);
+    CHECK(ml_backend_free(&backend) == ML_BACKEND_STATUS_OK);
+    return 1;
+}
+
 int main(void) {
     if (!test_known_answers(ML_BACKEND_KIND_CPU) ||
         !test_known_answers(ML_BACKEND_KIND_MOCK) ||
@@ -980,7 +1142,10 @@ int main(void) {
         !test_attention_validation_and_faults() ||
         !test_residual_known_answers(ML_BACKEND_KIND_CPU) ||
         !test_residual_known_answers(ML_BACKEND_KIND_MOCK) ||
-        !test_residual_validation_and_faults()) return 1;
+        !test_residual_validation_and_faults() ||
+        !test_relu_known_answers(ML_BACKEND_KIND_CPU) ||
+        !test_relu_known_answers(ML_BACKEND_KIND_MOCK) ||
+        !test_relu_validation_and_faults()) return 1;
     (void)puts("SC1 FP32 MODEL OPERATIONS CPU RESULT: PASS");
     return 0;
 }

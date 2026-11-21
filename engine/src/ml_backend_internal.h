@@ -95,6 +95,19 @@ typedef struct {
         ml_device_buffer* out,
         size_t rows,
         size_t columns);
+    ml_backend_status (*relu_f32)(
+        ml_backend* backend,
+        const void* input,
+        ml_device_buffer* out,
+        size_t rows,
+        size_t columns);
+    ml_backend_status (*relu_backward_f32)(
+        ml_backend* backend,
+        const void* pre_activation,
+        const void* d_out,
+        ml_device_buffer* d_input,
+        size_t rows,
+        size_t columns);
     void (*destroy)(ml_backend* backend);
 } ml_backend_operations;
 

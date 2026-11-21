@@ -100,6 +100,14 @@ The same backend then succeeds immediately, demonstrating bounded cleanup and
 reuse. Residual backward uses this identical addition primitive for gradient
 accumulation rather than introducing a duplicate API.
 
+The next bounded slice physically ran ReLU forward/backward on the same GPU
+and matched the CPU oracle exactly, including negative values, signed zero,
+positive values, the zero-derivative convention, and an oversized destination
+tail. Physical negative coverage rejects non-finite forward and backward
+inputs and preserves the full destination across late temporary-allocation and
+injected forward/backward execution failures before immediate successful reuse.
+The CUDA implementation validates and computes on device without CPU fallback.
+
 CMake now discovers the CUDA Runtime and cuBLASLt DLL directories below the
 selected Toolkit and injects them only into CUDA-enabled CTest children. From
 a PowerShell process with every CUDA Toolkit entry removed from its parent
@@ -155,9 +163,9 @@ tests were usable before that reboot.
 
 This closes the physical discovery/copy/FP32 GEMM checkpoint and the bounded
 embedding, normalization, causal-attention, and residual-add portions of Phase
-4 only. SC1 remains **IN PROGRESS**, with Approval and Release unset. MLP
-activation/forward/backward and optimizer kernels, complete FP32 model
-integration, mixed
-precision, performance claims, end-to-end GPU train/resume/infer, clean
+4 plus ReLU forward/backward only. SC1 remains **IN PROGRESS**, with Approval
+and Release unset. MLP forward/backward composition and optimizer kernels,
+complete FP32 model integration, mixed precision, performance claims,
+end-to-end GPU train/resume/infer, clean
 instrumented memcheck, long-run leak/soak evidence, and SC2-SC4 are not
 complete.
